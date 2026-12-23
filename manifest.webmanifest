@@ -1,11 +1,12 @@
 {
-  "name": "Habits",
-  "short_name": "Habits",
+  "name": "Today",
+  "short_name": "Today",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#f4f3f0",
-  "theme_color": "#4a2fc4",
+  "background_color": "#fbfbfa",
+  "theme_color": "#fbfbfa",
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }
