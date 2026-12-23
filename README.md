@@ -1,6 +1,14 @@
-# Habits
+# Today
 
-Personal habit tracker. Vanilla HTML/CSS/JS + Supabase. Hosted on GitHub Pages.
+Habits, to-dos, lists and money in one home-screen app. Vanilla HTML/CSS/JS + Supabase. Hosted on GitHub Pages.
+
+- **Today:** habits, tasks, calendar, weather, record of the day. Swipe between days, hold a task to edit it.
+- **Lists:** everything else. The sun sends an item to Today.
+- **Money:** this month, savings, and N26 CSV import.
+
+Changes are applied locally first and sent when online (`core.js`). Bank data and
+the personal sorting rules live only in the private `money` table; this repo is
+public, so never commit them. `money-engine.js` is generic on purpose.
 
 ## Setup (one-time)
 
@@ -29,12 +37,12 @@ the database only answers to emails listed in `allowed_users` (see the end of
 
 When `SUPABASE_ACCESS_TOKEN` is set (below), every deploy also runs `schema.sql`
 against the database through the Supabase Management API. The file is
-idempotent, so new tables (e.g. `weights` and `prefs` for the weight tracker)
+idempotent, so new tables (e.g. `money`)
 appear on their own. Without the token, paste `schema.sql` into the SQL editor.
 
 ## Supabase functions (free tier)
 
-- `morning`: calendar (iCal), U7 departures and news feeds for the Morning section of Today,
+- `morning`: calendar (iCal) for Today (also departures and news, no longer shown),
   fetched server-side because browsers can't read them directly.
 - `reminder`: the 23:00 push notification when habits are left unticked.
 
@@ -74,7 +82,7 @@ $$);
 
 The schedule is in UTC and covers 23:00 Berlin in both summer and winter time;
 the function only sends at 23:00 local time, at most once a day. Then turn the
-reminder on from Stats → Daily reminder (on iPhone, from the home-screen app).
+reminder on from Today → settings (on iPhone, from the home-screen app).
 
 ## Home-screen widget (iOS)
 

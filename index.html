@@ -3,24 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#4a2fc4" media="(prefers-color-scheme: light)" />
-  <meta name="theme-color" content="#0b0b0f" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0e0e0e" media="(prefers-color-scheme: dark)" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Habits" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Today" />
+  <meta name="format-detection" content="telephone=no" />
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon-180.png" />
   <link rel="stylesheet" href="styles.css" />
-  <title>Habits</title>
+  <title>Today</title>
 </head>
 <body>
   <div id="gate" class="gate" style="display:none">
     <form id="gate-form" class="gate-form" novalidate>
-      <div class="brand">✓</div>
-      <h1 class="gate-title">Habits</h1>
-      <p id="gate-hint" class="gate-hint">Sign in with your email. We'll send you a 6-digit code.</p>
+      <div class="brand"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+      <h1 class="gate-title">Today</h1>
+      <p id="gate-hint" class="gate-hint">We'll email you a 6-digit code.</p>
       <input id="gate-email" type="email" placeholder="Email" autocomplete="email" inputmode="email" required />
       <input id="gate-code" type="text" placeholder="6-digit code" autocomplete="one-time-code"
              inputmode="numeric" pattern="[0-9]*" maxlength="10" style="display:none" />
@@ -33,78 +34,39 @@
   </div>
 
   <div id="app" style="display:none">
-    <!-- Today: the day at a glance, then the big task, weight and morning feeds -->
-    <section id="view-today" class="view active">
-      <header class="home-head">
-        <div class="home-hi">
-          <div id="home-date" class="home-date"></div>
-          <h1 id="home-hello" class="home-hello"></h1>
-        </div>
-        <button id="home-bell" class="round-btn" type="button" aria-label="Notifications"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span id="home-bell-count" class="bell-count" hidden></span></button>
-        <button id="home-settings" class="round-btn" type="button" aria-label="Settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
-      </header>
-      <div id="today-main"></div>
-      <div id="view-morning"></div>
-    </section>
+    <header id="top">
+      <button id="btn-habits" class="round" type="button" aria-label="Habits"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg></button>
+      <div id="daynav">
+        <button id="btn-prev" type="button" aria-label="Previous day"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button id="btn-today" type="button">Today</button>
+        <button id="btn-next" type="button" aria-label="Next day"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+      <button id="btn-settings" class="round" type="button" aria-label="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg></button>
+    </header>
 
-    <section id="view-habits" class="view">
-      <header class="page-head"><h1>Habits</h1><button class="round-btn" data-action="add-habit" type="button" aria-label="Add habit"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></header>
-      <div id="habits-body"></div>
-      <div class="sec-head" id="journal-head" hidden><h2>Journal</h2></div>
-      <div id="view-journal" hidden></div>
-    </section>
+    <main>
+      <section id="view-today"><div id="track"><div class="pane"></div><div class="pane"></div><div class="pane"></div></div></section>
+      <section id="view-lists" class="page" hidden></section>
+      <section id="view-money" class="page" hidden></section>
+    </main>
 
-    <section id="view-stats" class="view">
-      <header class="page-head"><h1>Stats</h1></header>
-      <div id="stats-body"></div>
-    </section>
-
-    <section id="view-todo" class="view">
-      <header class="page-head"><h1>Todo</h1></header>
-      <div id="todo-body"></div>
-    </section>
-
-    <section id="view-settings" class="view">
-      <header class="page-head"><h1>Settings</h1></header>
-      <div id="settings-body"></div>
-    </section>
-
-    <!-- Tab bar (Today, Habits, ✓ quick check, Todo, Stats; Settings sits on Today's header) -->
-    <nav class="tabbar" role="tablist" aria-label="Views">
-      <button class="tab active" data-view="today" role="tab" aria-selected="true" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.6 3.5a2.2 2.2 0 0 1 2.8 0l6.6 5.6c.6.5 1 1.2 1 2V19a2 2 0 0 1-2 2h-3.5a1 1 0 0 1-1-1v-4.5a1 1 0 0 0-1-1h-3a1 1 0 0 0-1 1V20a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2v-7.9c0-.8.4-1.5 1-2z"/></svg>Today</button>
-      <button class="tab" data-view="habits" role="tab" aria-selected="false" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c4 0 7-2.7 7-7 0-3.3-2-6-4-8 0 2.5-1.5 4-3 4.5C12 8 10.5 5 8 2c0 4-3 6.5-3 11 0 5 3 9 7 9z"/></svg>Habits</button>
-      <button id="fab" class="tab-fab" type="button" aria-label="Check today's habits"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>
-      <button class="tab" data-view="todo" role="tab" aria-selected="false" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 12l3 3 5-6"/></svg>Todo</button>
-      <button class="tab" data-view="stats" role="tab" aria-selected="false" type="button"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg>Stats</button>
+    <nav id="tabs" aria-label="Sections">
+      <button type="button" data-v="today"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.5"/></svg>Today</button>
+      <button type="button" data-v="lists"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>Lists</button>
+      <button type="button" data-v="money"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M16 3.5A9 9 0 0 1 20.5 8H16z"/></svg>Money</button>
     </nav>
-
-    <!-- Cover: the quick check, full screen on launch; swipe down for the rest of the app -->
-    <div id="cover" class="cover" role="dialog" aria-label="Today's habits">
-      <div id="cover-scroll" class="cover-scroll">
-        <header class="cover-head">
-          <div id="cover-date" class="home-date"></div>
-          <h1 id="cover-hello" class="home-hello"></h1>
-          <div id="cover-sub" class="cover-sub"></div>
-        </header>
-        <div id="cover-grid" class="cover-grid"></div>
-      </div>
-      <button id="cover-handle" class="cover-handle" type="button" aria-label="Show the rest of the app">
-        <span class="cover-grip"></span><span>Swipe down</span>
-      </button>
-    </div>
-
-    <!-- Bottom sheet (notifications, edit todo) -->
-    <div id="sheet" class="sheet" hidden>
-      <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
-        <div class="sheet-grip"></div>
-        <div id="sheet-title" class="sheet-title"></div>
-        <div id="sheet-list"></div>
-      </div>
-    </div>
-
-    <div id="modal-root" role="dialog" aria-modal="true"></div>
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden><span id="toast-msg"></span><button id="toast-act" class="toast-act" type="button" hidden></button></div>
   </div>
+
+  <div id="dim"></div>
+  <section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <header id="sheet-head">
+      <i class="grip"></i>
+      <button id="sheet-close" class="round" type="button" aria-label="Close"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <h2 id="sheet-title"></h2>
+    </header>
+    <div id="sheet-body"></div>
+  </section>
+  <div id="toast" role="status" aria-live="polite"></div>
 
   <script>
     (function() {
@@ -120,10 +82,6 @@
         });
       }
 
-      // Optional sections, toggled in Settings (off by default, per device).
-      window.feature = function(k) { try { return localStorage.getItem('habits.feature.' + k) === '1'; } catch (e) { return false; } };
-      window.setFeature = function(k, on) { try { localStorage.setItem('habits.feature.' + k, on ? '1' : '0'); } catch (e) {} };
-
       load(['config.js', 'supabase.js'], function() {
         window.auth.consumeRedirect();
         if (window.auth.isSignedIn()) start(); else showGate();
@@ -132,7 +90,7 @@
       function start() {
         document.getElementById('gate').style.display = 'none';
         document.getElementById('app').style.display = '';
-        load(['todos.js', 'meals.js', 'journal.js', 'weight.js', 'app.js']);
+        load(['core.js', 'habits.js', 'extras.js', 'today.js', 'lists.js', 'money-engine.js', 'money.js', 'app.js']);
         if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function() {});
       }
 
@@ -165,7 +123,7 @@
           btn.textContent     = step === 'email' ? 'Send code' : 'Sign in';
           hint.textContent    = step === 'code' ? 'Enter the code we emailed to ' + email.value.trim() + '.'
             : step === 'password' ? 'Sign in with your email and password.'
-            : "Sign in with your email. We'll send you a 6-digit code.";
+            : "We'll email you a 6-digit code.";
           (step === 'code' ? code : step === 'password' && email.value ? pass : email).focus();
         }
 

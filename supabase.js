@@ -110,173 +110,61 @@
     },
   };
 
-  function headers(extra) {
-    return Object.assign({
-      apikey: KEY,
-      "Content-Type": "application/json",
-    }, extra || {});
-  }
-
-  async function req(path, opts, retried) {
+  // One REST call. `schema` picks a Postgres schema other than public.
+  async function req(path, { method = "GET", body, prefer, schema } = {}, retried) {
     const token = await accessToken();
-    const o = Object.assign({}, opts, {
-      headers: Object.assign({}, opts && opts.headers, { Authorization: "Bearer " + (token || KEY) }),
-    });
-    const res = await fetch(URL + "/rest/v1" + path, o);
+    const headers = { apikey: KEY, "Content-Type": "application/json", Authorization: "Bearer " + (token || KEY) };
+    if (prefer) headers.Prefer = prefer;
+    if (schema) { headers["Accept-Profile"] = schema; headers["Content-Profile"] = schema; }
+    const res = await fetch(URL + "/rest/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (res.status === 401 && session && !retried) {
       await refresh();
-      return req(path, opts, true);
+      return req(path, { method, body, prefer, schema }, true);
     }
-    if (!res.ok) {
-      const body = await res.text();
-      throw new Error(res.status + " " + body);
-    }
-    if (res.status === 204) return null;
     const txt = await res.text();
+    if (!res.ok) throw Object.assign(new Error(txt || "HTTP " + res.status), { status: res.status });
     return txt ? JSON.parse(txt) : null;
   }
 
+  // The API returns at most 1000 rows per call.
+  async function all(path, schema) {
+    const out = [];
+    for (;;) {
+      const page = await req(`${path}&limit=1000&offset=${out.length}`, { schema }) || [];
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  }
+
+  const id = v => encodeURIComponent(v);
+  const upsert = (path, body, schema) => req(path, { method: "POST", body, schema, prefer: "return=minimal,resolution=merge-duplicates" });
+  const del = path => req(path, { method: "DELETE" });
+
   window.db = {
-    listHabits() {
-      return req("/habits?select=*&archived=eq.false&order=sort_order.asc,created_at.asc", {
-        headers: headers(),
-      });
+    async load() {
+      const [habits, entries, todos, tasks] = await Promise.all([
+        all("/habits?select=*&archived=eq.false&order=sort_order.asc,created_at.asc"),
+        all("/entries?select=habit_id,date&order=date.asc,habit_id.asc"),
+        all("/todos?select=id,text,label,kind,done,created_at,done_at&order=created_at.asc,id.asc"),
+        all("/tasks?select=id,day,text,done,done_at,position&deleted=eq.false&order=day.asc,position.asc,id.asc", "fortoday"),
+      ]);
+      return { habits, entries: entries.map(e => e.habit_id + "|" + e.date), todos, tasks };
     },
-    listEntries() {
-      return req("/entries?select=habit_id,date&order=date.asc", { headers: headers() });
+    money: () => all("/money?select=key,value&order=key.asc"),
+    // Every write is an operation that is safe to repeat (see core.js).
+    send(op) {
+      switch (op.t) {
+        case "tick": return op.on
+          ? req("/entries?on_conflict=habit_id,date", { method: "POST", body: { habit_id: op.h, date: op.d }, prefer: "return=minimal,resolution=ignore-duplicates" })
+          : del(`/entries?habit_id=eq.${id(op.h)}&date=eq.${id(op.d)}`);
+        case "task":     return upsert("/tasks?on_conflict=id", op.row, "fortoday");
+        case "todo":     return upsert("/todos", op.row);
+        case "todoDel":  return del("/todos?id=eq." + id(op.id));
+        case "habit":    return upsert("/habits", op.row);
+        case "money":    return upsert("/money", { key: op.k, value: op.v, updated_at: new Date().toISOString() });
+      }
     },
-    addHabit(name, color, sort_order, section, extra) {
-      const body = Object.assign({ name, color, sort_order }, extra || {});
-      if (section) body.section = section;
-      return req("/habits", {
-        method: "POST",
-        headers: headers({ Prefer: "return=representation" }),
-        body: JSON.stringify(body),
-      }).then(arr => arr[0]);
-    },
-    updateHabit(id, patch) {
-      return req("/habits?id=eq." + encodeURIComponent(id), {
-        method: "PATCH",
-        headers: headers(),
-        body: JSON.stringify(patch),
-      });
-    },
-    deleteHabit(id) {
-      return req("/habits?id=eq." + encodeURIComponent(id), {
-        method: "DELETE",
-        headers: headers(),
-      });
-    },
-    tick(habit_id, date) {
-      return req("/entries", {
-        method: "POST",
-        headers: headers({ Prefer: "resolution=ignore-duplicates" }),
-        body: JSON.stringify({ habit_id, date }),
-      });
-    },
-    untick(habit_id, date) {
-      return req(
-        "/entries?habit_id=eq." + encodeURIComponent(habit_id) +
-        "&date=eq." + encodeURIComponent(date),
-        { method: "DELETE", headers: headers() }
-      );
-    },
-    listTodos() {
-      return req("/todos?select=*&order=created_at.desc", { headers: headers() });
-    },
-    addTodo(todo) {
-      return req("/todos", {
-        method: "POST",
-        headers: headers({ Prefer: "return=minimal,resolution=merge-duplicates" }),
-        body: JSON.stringify(todo),
-      });
-    },
-    updateTodo(id, patch) {
-      return req("/todos?id=eq." + encodeURIComponent(id), {
-        method: "PATCH",
-        headers: headers(),
-        body: JSON.stringify(patch),
-      });
-    },
-    deleteTodo(id) {
-      return req("/todos?id=eq." + encodeURIComponent(id), {
-        method: "DELETE",
-        headers: headers(),
-      });
-    },
-    listJournal() {
-      return req("/journal?select=*&order=date.desc", { headers: headers() });
-    },
-    upsertJournal(entry) {
-      // Upsert on the `date` primary key.
-      return req("/journal", {
-        method: "POST",
-        headers: headers({ Prefer: "return=minimal,resolution=merge-duplicates" }),
-        body: JSON.stringify(entry),
-      });
-    },
-    savePushSubscription(sub) {
-      return req("/push_subscriptions", {
-        method: "POST",
-        headers: headers({ Prefer: "return=minimal,resolution=merge-duplicates" }),
-        body: JSON.stringify(sub),
-      });
-    },
-    deletePushSubscription(endpoint) {
-      return req("/push_subscriptions?endpoint=eq." + encodeURIComponent(endpoint), {
-        method: "DELETE",
-        headers: headers(),
-      });
-    },
-    listWeights() {
-      return req("/weights?select=date,kg,updated_at&order=date.asc", { headers: headers() });
-    },
-    upsertWeight(row) {
-      // Upsert on the `date` primary key.
-      return req("/weights", {
-        method: "POST",
-        headers: headers({ Prefer: "return=minimal,resolution=merge-duplicates" }),
-        body: JSON.stringify(row),
-      });
-    },
-    deleteWeight(date) {
-      return req("/weights?date=eq." + encodeURIComponent(date), {
-        method: "DELETE",
-        headers: headers(),
-      });
-    },
-    listPrefs() {
-      return req("/prefs?select=key,value", { headers: headers() });
-    },
-    setPref(key, value) {
-      return req("/prefs", {
-        method: "POST",
-        headers: headers({ Prefer: "return=minimal,resolution=merge-duplicates" }),
-        body: JSON.stringify({ key, value }),
-      });
-    },
-    listMeals() {
-      return req("/meals?select=date,slot,name,ingredients,done&order=date.asc", { headers: headers() });
-    },
-    upsertMeal(row) {
-      // Upsert on the (date, slot) primary key.
-      return req("/meals", {
-        method: "POST",
-        headers: headers({ Prefer: "return=minimal,resolution=merge-duplicates" }),
-        body: JSON.stringify(row),
-      });
-    },
-    deleteMeal(date, slot) {
-      return req("/meals?date=eq." + encodeURIComponent(date) + "&slot=eq." + encodeURIComponent(slot), {
-        method: "DELETE",
-        headers: headers(),
-      });
-    },
-    deleteJournal(date) {
-      return req("/journal?date=eq." + encodeURIComponent(date), {
-        method: "DELETE",
-        headers: headers(),
-      });
-    },
+    savePushSubscription: sub => upsert("/push_subscriptions", sub),
+    deletePushSubscription: endpoint => del("/push_subscriptions?endpoint=eq." + id(endpoint)),
   };
 })();

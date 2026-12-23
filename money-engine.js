@@ -1,0 +1,227 @@
+// Money engine: reads N26 CSV exports, sorts payments into categories and
+// builds pay-cycle months. The rules themselves (names, categories, one-offs)
+// are personal, so they live in the private `money` table, never in this repo.
+(function (root) {
+  'use strict';
+
+  let CFG = null, CATS = {}, RULES = [];
+  const re = s => (s ? new RegExp(s, 'i') : null);
+
+  // Named extra checks a rule can ask for.
+  const EXTRA = {
+    person: t => /Transfer|MoneyBeam/.test(t.type) &&
+      !/gmbh|\bag\b|\bse\b|\bsa\b|s\.a\.|ltd|inc|e\.?\s?v\b|bank|kasse|amt|ohg|kg\b|b\.v\.|\d/i.test(t.p) &&
+      t.p.trim().split(/\s+/).length >= 2,
+    salary: t => t.a > 1000,
+    credit: t => t.a > 0 && /Credit Transfer/.test(t.type),
+    in: t => t.a > 0,
+    out: t => t.a < 0,
+    foreign: t => !!t.cur && t.cur !== 'EUR',
+  };
+
+  // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday }
+  function configure(cfg) {
+    CFG = cfg;
+    CATS = {};
+    for (const k in cfg.cats) CATS[k] = { ...cfg.cats[k] };
+    RULES = cfg.rules.map(r => ({ c: r.c, p: re(r.p), r: re(r.r), x: r.x ? EXTRA[r.x] : null, weak: !!r.weak }));
+    cfg._names = (cfg.names || []).map(([p, n]) => [re(p), n]);
+    cfg._pots = (cfg.pots || []).map(p => ({ p: re(p.p), r: re(p.r), bank: p.bank, pot: p.pot }));
+    cfg._closed = new Set(cfg.potClosed || []);
+    api.CATS = CATS;
+  }
+
+  const txKey = t => t.d + '|' + t.p + '|' + t.a;
+
+  // Order: single-payment tags, one-offs, your rules, your merchant tags, built-in rules, tags given to a guess.
+  function classify(t, o) {
+    const k = txKey(t), name = normName(t.p);
+    if (o.txn && o.txn[k]) return { c: o.txn[k], by: 'you' };
+    if (CFG.fix && CFG.fix[k]) return { c: CFG.fix[k], by: 'one-off' };
+    if (o.rules) {
+      for (const id of Object.keys(o.rules).sort()) {
+        const r = o.rules[id];
+        if (r && r.text && (t.p + ' ' + (t.r || '')).toLowerCase().includes(r.text.toLowerCase())) return { c: r.cat, by: 'you' };
+      }
+    }
+    if (o.merchant && o.merchant[name]) return { c: o.merchant[name], by: 'you' };
+    const r = RULES.find(r => (!r.p || r.p.test(t.p)) && (!r.r || r.r.test(t.r || '')) && (!r.x || r.x(t)));
+    const hit = r ? { c: r.c, by: 'rule', weak: r.weak } : { c: t.a > 0 ? 'Friends & family' : 'Other', by: 'rule', weak: true };
+    if (hit.weak && o.soft && o.soft[name]) return { c: o.soft[name], by: 'you' };
+    return hit;
+  }
+
+  // Display name: strip order ids and store numbers so repeats group together.
+  function normName(p) {
+    let s = (p || '').trim();
+    if (/^bolt\.eu/i.test(s)) return 'Bolt';
+    if (/^lime\b/i.test(s)) return 'Lime';
+    if (/^(uber|ubr\*)/i.test(s)) return 'Uber';
+    if (/^(amzn|amazon)/i.test(s)) return /prim/i.test(s) ? 'Amazon Prime' : 'Amazon';
+    if (/finanzamt/i.test(s)) return 'Finanzamt';
+    if (/^icc\d|^\d{5,}$|atm|cash machine|sparkasse|commerzbank|^spk\b|ing-diba/i.test(s)) return 'Cash machine';
+    if (/^paypal \*/i.test(s)) s = s.replace(/^paypal \*\s*/i, '').replace(/\s+[\w-]*\d[\w-]*$/, '');
+    s = s.replace(/^(ls |lsp\*ls |lsp\*|sumup\s+\*|sq \*|zettle_\*|ccv\*|sp |fs \*|wl\*|mgp\*|tm \*|nya\*|bck\*)/i, '');
+    s = s.replace(/\s+(\d{2,}.*|kst \d+.*|gmbh.*|ohg.*)$/i, '').replace(/[*]+.*$/, '').trim();
+    for (const [r, n] of CFG._names) if (r.test(s)) return n;
+    return s.length ? s.charAt(0).toUpperCase() + s.slice(1) : p;
+  }
+
+  // ---------- CSV ----------
+  function parseCSV(text) {
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c;
+      } else if (c === '"') q = true;
+      else if (c === ',' || c === ';') { row.push(f); f = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(f); f = '';
+        if (row.length > 1 || row[0] !== '') rows.push(row);
+        row = [];
+      } else f += c;
+    }
+    if (f !== '' || row.length) { row.push(f); rows.push(row); }
+    return rows;
+  }
+
+  // N26 exports (English, German, French) share a column order; match by header when possible.
+  function readN26(text) {
+    const rows = parseCSV(text.replace(/^\uFEFF/, ''));
+    if (!rows.length) throw new Error('That file is empty');
+    const h = rows[0].map(x => x.toLowerCase());
+    const find = (r, d) => { const i = h.findIndex(x => r.test(x)); return i >= 0 ? i : d; };
+    const ix = {
+      d: find(/^booking date|^buchungsdatum|date de r[ée]servation|^date$|^datum$/, 0),
+      p: find(/partner name|zahlungsbeteiligten|empf[aä]nger|nom du partenaire|^payee/, 2),
+      iban: find(/partner iban|iban des|iban du|^iban/, 3),
+      type: find(/^type|transaktionstyp|buchungstext|^typ/, 4),
+      r: find(/payment reference|verwendungszweck|r[ée]f[ée]rence/, 5),
+      acc: find(/account name|kontoname|nom du compte/, 6),
+      a: find(/amount \(eur\)|betrag \(eur\)|montant \(eur\)|^amount|^betrag/, 7),
+      cur: find(/original currency|originalw[aä]hrung|devise/, 9),
+    };
+    if (!/date|datum/.test(h[ix.d] || '') || !/amount|betrag|montant/.test(h[ix.a] || '')) throw new Error("That isn't an N26 CSV");
+    const out = [];
+    for (const r of rows.slice(1)) {
+      if (!r[ix.d]) continue;
+      const a = parseFloat(String(r[ix.a]).replace(/\s/g, '').replace(/,(\d{1,2})$/, '.$1'));
+      if (!isFinite(a)) continue;
+      out.push({ d: r[ix.d].slice(0, 10), p: (r[ix.p] || '').trim(), iban: (r[ix.iban] || '').replace(/\s/g, ''), type: r[ix.type] || '', r: (r[ix.r] || '').trim(), acc: (r[ix.acc] || '').trim(), a: Math.round(a * 100) / 100, cur: (r[ix.cur] || '').trim() });
+    }
+    // Main account only: rows from Spaces mirror internal moves.
+    const n = {}; out.forEach(t => (n[t.acc] = (n[t.acc] || 0) + 1));
+    const accs = Object.keys(n);
+    const main = accs.find(x => x === 'Compte courant') || accs.find(x => /main|haupt|courant|girokonto/i.test(x)) || accs.sort((x, y) => n[y] - n[x])[0];
+    return out.filter(t => t.acc === main).map(({ acc, ...t }) => t);
+  }
+
+  // Rows in `incoming` that `existing` doesn't have yet (overlapping exports are fine).
+  function fresh(existing, incoming) {
+    const key = t => t.d + '|' + t.p + '|' + t.a + '|' + t.r;
+    const have = new Map(), seen = new Map();
+    existing.forEach(t => have.set(key(t), (have.get(key(t)) || 0) + 1));
+    return incoming.filter(t => {
+      const k = key(t), n = (seen.get(k) || 0) + 1;
+      seen.set(k, n);
+      return n > (have.get(k) || 0);
+    });
+  }
+
+  // ---------- Months (salary to salary) ----------
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const dt = s => new Date(s + 'T12:00:00Z');
+  const addDays = (s, n) => { const d = dt(s); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const span = (a, b) => Math.round((dt(b) - dt(a)) / 864e5);
+  const fmtDay = s => dt(s).getUTCDate() + ' ' + MON[dt(s).getUTCMonth()];
+
+  function potOf(t) {
+    if (CFG._closed.has(txKey(t))) return null;
+    const bank = (t.iban || '').slice(4, 12);
+    const hit = CFG._pots.find(p => (p.p && p.p.test(t.p)) || (p.r && p.r.test(t.r || '')) || (p.bank && p.bank === bank));
+    return hit ? hit.pot : 'Other savings';
+  }
+
+  function build(rows, o) {
+    const tx = rows.map(t => ({ ...t, ...classify(t, o), m: normName(t.p), k: txKey(t) }));
+    for (const k in CATS) CATS[k].b = (o.bucket && o.bucket[k]) || CFG.cats[k].b;
+    const sal = tx.filter(t => t.c === 'Salary');
+    const last = tx.length ? tx[tx.length - 1].d : null;
+    const months = [];
+    sal.forEach(s => {
+      const mid = dt(addDays(s.d, 15)), y = mid.getUTCFullYear(), mo = mid.getUTCMonth();
+      const id = y + '-' + String(mo + 1).padStart(2, '0');
+      if (months.length && months[months.length - 1].id === id) return; // two salaries in a month: keep the first cycle
+      months.push({ id, short: MON[mo], long: MONL[mo] + ' ' + y, start: s.d });
+    });
+    months.forEach((m, i) => {
+      const next = months[i + 1];
+      m.partial = !next;
+      m.end = next ? addDays(next.start, -1) : last;
+      m.rows = tx.filter(t => t.d >= m.start && t.d <= m.end);
+      const cats = {}; for (const k in CATS) cats[k] = 0;
+      let income = 0, moved = 0, needs = 0, wants = 0;
+      const pots = {};
+      for (const t of m.rows) {
+        if (t.c === 'Salary' || t.c === 'Other income') income += t.a;
+        else if (t.c === 'To savings') { const p = potOf(t); if (p) { pots[p] = (pots[p] || 0) - t.a; moved -= t.a; } }
+        else if (CATS[t.c]) cats[t.c] -= t.a;
+      }
+      for (const k in cats) if (CATS[k].b === 'needs') needs += cats[k]; else wants += cats[k];
+      Object.assign(m, { cats, income, needs, wants, moved, pots, spent: needs + wants, kept: income - needs - wants });
+    });
+    return { months, tx, last };
+  }
+
+  const median = a => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+
+  // Payments the rules only guessed at, grouped by name.
+  function unsure(tx) {
+    const by = {};
+    tx.filter(t => t.weak).forEach(t => {
+      const g = (by[t.m] = by[t.m] || { m: t.m, rows: [], amt: 0, guess: t.c });
+      g.rows.push(t); g.amt += Math.abs(t.a);
+      if (g.guess !== t.c) g.guess = 'Other';
+    });
+    return Object.values(by).sort((x, y) => y.amt - x.amt);
+  }
+
+  // Next payday: the usual day of the month, or the Monday after a weekend.
+  function payday(m, o) {
+    if (o.payday && o.payday > m.start) return o.payday;
+    const s = dt(m.start), d = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, CFG.payday || 26, 12));
+    while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  }
+
+  // Bills paid in each of the last three months at a steady price, not yet this month.
+  function billsDue(ms, i) {
+    const last = ms.slice(Math.max(0, i - 3), i);
+    if (last.length < 3) return [];
+    const by = m => {
+      const o = {};
+      m.rows.forEach(t => {
+        if (t.a >= 0 || !CATS[t.c] || t.c === 'Cash') return;
+        const k = t.c === 'Subscriptions' ? t.m + '|' + Math.round(-t.a) : t.m;
+        const g = (o[k] = o[k] || { n: 0, v: 0 });
+        g.n++; g.v -= t.a;
+      });
+      return o;
+    };
+    const L = last.map(by), now = by(ms[i]);
+    return Object.keys(L[2])
+      .filter(k => !now[k] && L.every(o => o[k]) && L[2][k].n <= Math.min(L[0][k].n, L[1][k].n) && L[2][k].n <= 2)
+      .map(k => ({ m: k.split('|')[0], v: L[2][k].v, all: L.map(o => o[k].v) }))
+      .filter(x => Math.max(...x.all) - Math.min(...x.all) <= Math.max(2, x.v * 0.25))
+      .sort((x, y) => y.v - x.v);
+  }
+
+  const pack = t => [t.d, t.p, t.a, t.type, t.r, t.cur, t.iban || ''];
+  const unpack = ([d, p, a, type, r, cur, iban]) => ({ d, p, a, type, r, cur, iban: iban || '' });
+
+  const api = { CATS, configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoneyEngine = api;
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,0 +1,261 @@
+'use strict';
+/* Money: what's left until payday, where it went, what was kept.
+ * Payments and rules come from the private `money` table. */
+
+const E = window.MoneyEngine, moneyEl = $('#view-money');
+const M = { cfg: null, ov: {}, rows: {}, model: null, loaded: false, tried: false };
+let mTab = 'month', mSel = null, slice = null, small = false;
+const open = new Set(), skipped = new Set();
+
+const eur = n => (Math.round(n) < 0 ? '−' : '') + '€' + Math.abs(Math.round(n)).toLocaleString('en-US');
+const eur2 = n => (n > 0 ? '+' : '') + '€' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = x => Math.round(x * 100) + '%';
+const goal = () => M.ov.goal || 0.2;
+const colour = c => (E.CATS[c] ? `var(--${E.CATS[c].b})` : c === 'To savings' ? 'var(--kept)' : 'var(--mut)');
+const OUTSIDE = { 'To savings': 'My savings', 'Other income': 'Income', 'Left out': 'Ignore' };
+const catLabel = c => OUTSIDE[c] || (c === 'Other' ? 'Not sorted' : c);
+
+/* ---------- Data ---------- */
+function setMoney(entries) {
+  M.rows = {}; M.ov = {};
+  for (const { key, value } of entries) {
+    if (key === 'config') M.cfg = value;
+    else if (key === 'overrides') M.ov = value;
+    else if (key.startsWith('rows-')) M.rows[key] = value;
+  }
+  M.loaded = !!M.cfg;
+  if (M.loaded) { E.configure(structuredClone(M.cfg)); rebuild(); }
+}
+const allRows = () => Object.keys(M.rows).sort().flatMap(k => M.rows[k].map(E.unpack)).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+function rebuild() {
+  M.model = E.build(allRows(), M.ov);
+  if (!M.model.months.some(m => m.id === mSel)) mSel = M.model.months.length ? M.model.months.at(-1).id : null;
+}
+const cacheMoney = () => store.set(MONEY, [{ key: 'config', value: M.cfg }, { key: 'overrides', value: M.ov }, ...Object.entries(M.rows).map(([key, value]) => ({ key, value }))]);
+async function loadMoney() {
+  try {
+    for (;;) {
+      const at = sent, map = new Map((await db.money()).map(r => [r.key, r.value]));
+      if (at !== sent) continue;
+      queue.filter(o => o.t === 'money').forEach(o => map.set(o.k, o.v));
+      setMoney([...map].map(([key, value]) => ({ key, value })));
+      if (M.loaded) cacheMoney();
+      break;
+    }
+  } catch { /* keep the cached copy */ }
+  M.tried = true;
+  if (view === 'money') refresh();
+}
+function saveOv(next, msg) {
+  const before = M.ov;
+  const put = v => { M.ov = v; commit({ t: 'money', k: 'overrides', v }); rebuild(); cacheMoney(); renderMoney(); };
+  put(next);
+  if (msg) toast(msg, () => put(before));
+}
+// Tag one payment, or everything from that name.
+function tag(t, cat, all) {
+  const o = structuredClone(M.ov);
+  if (all) {
+    (o.merchant = o.merchant || {})[t.m] = cat;
+    for (const x of M.model.tx) if (x.m === t.m && o.txn) delete o.txn[x.k];
+  } else (o.txn = o.txn || {})[t.k] = cat;
+  saveOv(o, `${t.m} → ${catLabel(cat)}`);
+}
+async function addCSV(file) {
+  let inc;
+  try { inc = E.fresh(allRows(), E.readN26(await file.text())); } catch (e) { toast(e.message); return; }
+  if (!inc.length) { toast('Already up to date'); return; }
+  const touched = new Set();
+  inc.forEach(t => { const k = 'rows-' + t.d.slice(0, 7); (M.rows[k] = (M.rows[k] || []).slice()).push(E.pack(t)); touched.add(k); });
+  commit(...[...touched].map(k => ({ t: 'money', k, v: M.rows[k] })));
+  mSel = null; slice = null;
+  rebuild(); cacheMoney(); closeSheet(); renderMoney();
+  toast(`${inc.length} new payment${inc.length > 1 ? 's' : ''}`);
+}
+const csvInput = el('input', { type: 'file', accept: '.csv,text/csv,text/comma-separated-values', hidden: true, onchange: e => { if (e.target.files[0]) addCSV(e.target.files[0]); e.target.value = ''; } });
+document.body.append(csvInput);
+
+/* ---------- Month ---------- */
+const sumOf = (m, cs, b) => cs.reduce((s, c) => s + (!b || (E.CATS[c] && E.CATS[c].b === b) ? m.cats[c] || 0 : 0), 0);
+function plan(ms, i) {
+  const m = ms[i], due = m.partial ? E.billsDue(ms, i) : [], bills = due.reduce((s, x) => s + x.v, 0), save = m.income * goal();
+  const pay = m.partial ? E.payday(m, M.ov) : null;
+  return { due, bills, save, left: m.income - save - m.spent - bills, days: pay ? E.span(dayKey(today()), pay) : 0 };
+}
+function slices(m, p) {
+  return [['Needs', m.needs, '--needs'], ['Wants', m.wants, '--wants'], ['Bills due', p.bills, '--mut'],
+    ['Savings', Math.max(0, Math.min(p.save, m.income - m.spent - p.bills)), '--kept'], [m.partial ? 'Left' : 'Unspent', p.left, '--left']].filter(x => x[1] >= 1);
+}
+function donut(m, p) {
+  const seg = slices(m, p), tot = seg.reduce((s, x) => s + x[1], 0) || 1, R = 84, gap = 0.022;
+  if (!seg.some(x => x[0] === slice)) slice = null;
+  let at = 0;
+  const arcs = seg.map(([n, v, c]) => {
+    const f = v / tot, a = at * 2 * Math.PI - Math.PI / 2, b = (at + f) * 2 * Math.PI - Math.PI / 2, g = Math.min(gap, (b - a) / 3);
+    at += f;
+    const P = x => `${(110 + R * Math.cos(x)).toFixed(2)} ${(110 + R * Math.sin(x)).toFixed(2)}`;
+    return `<path data-n="${n}" role="button" tabindex="0" aria-label="${n} ${eur(v)}" d="M${P(a + g)}A${R} ${R} 0 ${b - a - 2 * g > Math.PI ? 1 : 0} 1 ${P(b - g)}" stroke="var(${c})" class="${slice === n ? 'on' : slice ? 'off' : ''}"/>`;
+  }).join('');
+  const hit = seg.find(x => x[0] === slice);
+  const mid = hit ? [eur(hit[1]), `${hit[0]} · ${pct(hit[1] / (m.income || 1))}`, '']
+    : [eur(Math.abs(p.left)), p.left < 0 ? 'over budget' : m.partial ? 'left to spend' : 'unspent',
+      m.partial && p.days > 0 ? (p.left > 0 ? `${eur(p.left / p.days)} a day · ` : '') + `${p.days} day${p.days > 1 ? 's' : ''}` : ''];
+  const box = el('div', { class: 'donut' }, el('div', { html: `<svg viewBox="0 0 220 220">${arcs}</svg>` }),
+    el('div', { class: 'donut-mid' }, el('strong', { class: !hit && p.left < 0 ? 'neg' : '' }, mid[0]), el('span', null, mid[1]), mid[2] && el('small', null, mid[2])));
+  const pick = e => { const n = e.target.dataset.n; if (!n) return; haptic(); slice = slice === n ? null : n; renderMoney(); };
+  box.addEventListener('click', pick);
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(e); } });
+  return box;
+}
+const payRow = t => el('button', { class: 'pay', onclick: () => openPayment(t) },
+  el('span', null, t.m, el('small', null, E.fmtDay(t.d))), el('b', { class: t.a > 0 ? 'pos' : '' }, eur2(t.a)));
+function payList(rows, key) {
+  const n = open.has(key + ':all') ? rows.length : 5;
+  return [rows.slice(0, n).map(payRow), rows.length > n && el('button', { class: 'chip', onclick: () => { open.add(key + ':all'); renderMoney(); } }, `+ ${rows.length - n} more`)];
+}
+function whereItWent(m, base) {
+  const only = { Needs: 'needs', Wants: 'wants' }[slice];
+  const inGroups = new Set(Object.values(M.cfg.groups).flat());
+  const extra = Object.keys(E.CATS).filter(c => !inGroups.has(c));
+  const gs = [...Object.entries(M.cfg.groups), ...(extra.length ? [['More', extra]] : [])]
+    .map(([n, cs]) => [n, cs, sumOf(m, cs, only)]).filter(x => Math.abs(x[2]) >= 1).sort((a, b) => b[2] - a[2]);
+  const usual = cs => E.median(base.map(x => sumOf(x, cs, only)));
+  const top = Math.max(1, ...gs.map(([, cs, v]) => Math.max(v, usual(cs))));
+  const line = (name, cs, v, max, key, sub) => {
+    const u = base.length > 1 ? usual(cs) : 0;
+    const col = only || (sumOf(m, cs, 'wants') > sumOf(m, cs, 'needs') ? 'wants' : 'needs');
+    return el('button', { class: 'cat' + (sub ? ' sub' : ''), 'aria-expanded': String(open.has(key)), onclick: () => { haptic(); open.has(key) ? open.delete(key) : open.add(key); renderMoney(); } },
+      el('span', { class: 'cat-top' }, el('span', null, name), el('b', null, eur(v))),
+      el('span', { class: 'bar' }, el('i', { style: `width:${Math.max(0, v / max * 100)}%;background:var(--${col})` }), u >= 1 && el('u', { style: `left:${Math.min(100, u / max * 100)}%`, title: 'Usual ' + eur(u) })));
+  };
+  const pays = (cs, key) => payList(m.rows.filter(t => cs.includes(t.c) && (!only || E.CATS[t.c].b === only)).sort((a, b) => a.a - b.a), key);
+  return gs.map(([name, cs, v]) => {
+    const key = 'g:' + name, out = [line(name, cs, v, top, key)];
+    if (open.has(key)) {
+      const live = cs.filter(c => Math.abs(sumOf(m, [c], only)) >= 1).sort((a, b) => m.cats[b] - m.cats[a]);
+      const max = Math.max(1, ...live.map(c => m.cats[c]));
+      out.push(el('div', { class: 'inside' }, live.length === 1 ? pays(live, key) : live.map(c => [line(catLabel(c), [c], m.cats[c], max, 'c:' + c, true), open.has('c:' + c) && el('div', { class: 'inside' }, pays([c], 'c:' + c))])));
+    }
+    return out;
+  });
+}
+// Twelve columns; tap one to open that month.
+function columns(ms, draw, hi, lo) {
+  const W = 340, H = 150, bw = W / ms.length, y = v => 6 + (hi - v) / (hi - lo || 1) * (H - 28);
+  const box = el('div', { class: 'cols', html: `<svg viewBox="0 0 ${W} ${H}">` + ms.map((m, i) => {
+    const x = bw * i + bw * 0.19, w = bw * 0.62;
+    return `<g data-id="${m.id}" role="button" tabindex="0" aria-label="${m.long}" class="${m.id === mSel ? 'on' : ''}"><rect x="${bw * i}" y="0" width="${bw}" height="${H}" fill="transparent"/>${draw(m, x, w, y)}<text x="${bw * (i + 0.5)}" y="${H - 4}">${m.short[0]}</text></g>`;
+  }).join('') + '</svg>' });
+  const pick = e => { const g = e.target.closest('g'); if (!g) return; haptic(); mSel = g.dataset.id; mTab = 'month'; slice = null; renderMoney(); moneyEl.scrollTo({ top: 0, behavior: 'smooth' }); };
+  box.addEventListener('click', pick);
+  box.addEventListener('keydown', e => { if (e.key === 'Enter') pick(e); });
+  return box;
+}
+const bar = (x, w, a, b, fill) => `<rect x="${x}" y="${Math.min(a, b)}" width="${w}" height="${Math.max(1, Math.abs(b - a))}" rx="3" fill="var(${fill})"/>`;
+const mark = (x, w, y) => `<path d="M${x - 1} ${y}h${w + 2}" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>`;
+
+function drawMonth(ms) {
+  const i = ms.findIndex(m => m.id === mSel), m = ms[i], p = plan(ms, i), base = ms.slice(Math.max(0, i - 6), i);
+  const go = by => { haptic(); mSel = ms[i + by].id; slice = null; renderMoney(); };
+  const show = ms.slice(-12), hi = Math.max(...show.map(x => Math.max(x.income, x.spent)));
+  const age = E.span(M.model.last, dayKey(today()));
+  const n = toSort().length;
+  return [
+    el('div', { class: 'stepper' },
+      el('button', { class: 'round', 'aria-label': 'Previous month', disabled: !i, html: ICON.left, onclick: () => go(-1) }),
+      el('b', null, m.long),
+      el('button', { class: 'round', 'aria-label': 'Next month', disabled: i === ms.length - 1, html: ICON.right, onclick: () => go(1) })),
+    el('div', { class: 'card' }, donut(m, p),
+      slice === 'Bills due' ? el('div', { class: 'inside' }, p.due.map(x => el('div', { class: 'pay' }, el('span', null, x.m), el('b', null, eur(x.v)))))
+        : el('div', { class: 'stats' }, [['Earned', m.income], ['Spent', m.spent], ['Kept', m.kept]].map(([a, b]) => el('div', null, el('span', null, a), el('b', { class: b < 0 ? 'neg' : '' }, eur(b)))))),
+    (age >= 7 || n > 0) && el('div', { class: 'nudges' },
+      age >= 7 && el('button', { class: 'pill', onclick: () => csvInput.click() }, `Add CSV · ${age} days old`),
+      n > 0 && el('button', { class: 'pill', onclick: openSort }, 'To sort', el('b', null, n))),
+    el('div', { class: 'card' }, whereItWent(m, base)),
+    el('div', { class: 'card' }, columns(show, (x, X0, w, y) => bar(X0, w, y(0), y(x.needs), '--needs') + bar(X0, w, y(x.needs) - 1.5, y(x.spent), '--wants') + mark(X0, w, y(x.income)), hi, 0),
+      el('p', { class: 'legend' }, el('i', { style: 'background:var(--needs)' }), 'Needs', el('i', { style: 'background:var(--wants)' }), 'Wants', el('i', { class: 'dash' }), 'Earned')),
+  ];
+}
+
+/* ---------- Savings ---------- */
+function drawSavings(ms) {
+  const full = ms.filter(m => !m.partial).slice(-6), show = ms.slice(-12);
+  const kept = full.reduce((s, m) => s + m.kept, 0), earned = full.reduce((s, m) => s + m.income, 0) || 1, rate = kept / earned;
+  const pots = {};
+  ms.forEach(m => Object.entries(m.pots).forEach(([k, v]) => (pots[k] = (pots[k] || 0) + v)));
+  const list = Object.entries(pots).filter(x => Math.abs(x[1]) >= 1).sort((a, b) => b[1] - a[1]), max = Math.max(1, ...list.map(x => x[1]));
+  const hi = Math.max(...show.map(m => Math.max(m.kept, m.income * goal()))), lo = Math.min(0, ...show.map(m => m.kept));
+  return [
+    el('div', { class: 'card big' }, el('strong', { class: rate < 0 ? 'neg' : '' }, pct(rate)), el('span', null, `kept · last ${full.length} months`),
+      el('div', { class: 'bar thick' }, el('i', { style: `width:${Math.max(0, Math.min(100, rate / goal() * 80))}%;background:var(--kept)` }), el('u', { style: 'left:80%' })),
+      el('small', null, `${eur(kept / (full.length || 1))} a month · goal ${pct(goal())}`)),
+    el('div', { class: 'card' }, columns(show, (m, x, w, y) => bar(x, w, y(0), y(m.kept), m.kept < 0 ? '--bad' : '--kept') + mark(x, w, y(m.income * goal())), hi, lo),
+      el('p', { class: 'legend' }, el('i', { style: 'background:var(--kept)' }), 'Kept', el('i', { class: 'dash' }), 'Goal')),
+    list.length > 0 && el('div', { class: 'card' }, el('h2', null, 'Moved to savings'), list.map(([k, v]) => el('div', { class: 'cat' }, el('span', { class: 'cat-top' }, el('span', null, k), el('b', null, eur(v))), el('span', { class: 'bar' }, el('i', { style: `width:${Math.max(0, v / max * 100)}%;background:var(--kept)` }))))),
+  ];
+}
+
+/* ---------- Sheets ---------- */
+function catChips(cur, pick) {
+  const chip = c => el('button', { class: 'chip', 'aria-pressed': String(c === cur), onclick: () => { haptic(); pick(c); } }, el('i', { style: 'background:' + colour(c) }), catLabel(c));
+  return el('div', { class: 'chips' }, ['wants', 'needs'].flatMap(b => Object.keys(E.CATS).filter(c => c !== 'Other' && E.CATS[c].b === b).map(chip)), Object.keys(OUTSIDE).map(chip));
+}
+function openPayment(t) {
+  const same = M.model.tx.filter(x => x.m === t.m).length;
+  let all = false;
+  openSheet(t.m, () => [
+    el('div', { class: 'big' }, el('strong', { class: t.a > 0 ? 'pos' : '' }, eur2(t.a)), el('small', null, `${E.fmtDay(t.d)}${t.r ? ' · ' + t.r.slice(0, 80) : ''}`)),
+    same > 1 && segmented([[false, 'This one'], [true, `All ${same}`]], all, v => { all = v; sheetRefresh(); }),
+    catChips(t.c, c => { closeSheet(); tag(t, c, all); }),
+  ]);
+}
+// Only what's recent and worth a decision; the rest comes after, if you want it.
+const toSort = () => {
+  const from = M.model.last && E.addDays(M.model.last, -35);
+  return E.unsure(M.model.tx).filter(g => small || (g.amt >= 30 && g.rows.some(t => t.d >= from)));
+};
+function openSort() {
+  openSheet('What was it?', () => {
+    const gs = toSort();
+    let g = gs.find(x => !skipped.has(x.m));
+    if (!g && gs.length) { skipped.clear(); g = gs[0]; }
+    if (!g) {
+      const rest = E.unsure(M.model.tx).length;
+      return [el('div', { class: 'big' }, el('strong', null, '✓'), el('span', null, 'All sorted')), !small && rest > 0 && el('button', { class: 'btn wide', onclick: () => { small = true; sheetRefresh(); } }, `Sort ${rest} older ones`)];
+    }
+    const net = g.rows.reduce((s, t) => s + t.a, 0), t = g.rows[g.rows.length - 1], guess = g.guess !== 'Other' && g.guess;
+    const set = c => { const o = structuredClone(M.ov); (o.soft = o.soft || {})[g.m] = c; saveOv(o, `${g.m} → ${catLabel(c)}`); sheetRefresh(); };
+    return [
+      el('div', { class: 'big' }, el('h3', null, g.m), el('strong', { class: net > 0 ? 'pos' : '' }, eur2(net)), el('small', null, g.rows.length > 1 ? `${g.rows.length} payments, last ${E.fmtDay(t.d)}` : E.fmtDay(t.d) + (t.r ? ' · ' + t.r.slice(0, 80) : ''))),
+      el('div', { class: 'pair' }, el('button', { class: 'btn', onclick: () => { skipped.add(g.m); sheetRefresh(); } }, 'Skip'), guess && el('button', { class: 'btn pri', onclick: () => set(guess) }, guess)),
+      catChips(null, set),
+    ];
+  });
+}
+function openMoneySettings() {
+  openSheet('Money', () => {
+    const last = M.model.months.at(-1), step = by => { const o = { ...M.ov, goal: Math.min(0.5, Math.max(0.05, Math.round(goal() * 100 + by) / 100)) }; saveOv(o); sheetRefresh(); };
+    return [
+      el('button', { class: 'btn pri wide', onclick: () => csvInput.click() }, 'Add N26 CSV'),
+      el('p', { class: 'hint' }, `Up to ${E.fmtDay(M.model.last)}`),
+      el('div', { class: 'card rows' },
+        el('div', { class: 'line' }, 'Savings goal', el('div', { class: 'num' }, el('button', { 'aria-label': 'Lower', onclick: () => step(-5) }, '−'), el('b', null, pct(goal())), el('button', { 'aria-label': 'Higher', onclick: () => step(5) }, '+'))),
+        last && el('label', { class: 'line' }, 'Next payday', el('input', { type: 'date', value: E.payday(last, M.ov), onchange: e => { const o = { ...M.ov }; if (e.target.value) o.payday = e.target.value; else delete o.payday; saveOv(o); sheetRefresh(); } }))),
+      el('h2', { class: 'label' }, 'Need or want'),
+      el('div', { class: 'card rows' }, Object.keys(E.CATS).filter(c => c !== 'Other').map(c => el('div', { class: 'line' }, c, segmented([['needs', 'Need'], ['wants', 'Want']], E.CATS[c].b, b => {
+        const o = structuredClone(M.ov); (o.bucket = o.bucket || {})[c] = b; saveOv(o); sheetRefresh();
+      })))),
+    ];
+  });
+}
+
+function renderMoney() {
+  const top = moneyEl.scrollTop;
+  const head = el('header', { class: 'page-head' }, el('h1', null, 'Money'), M.loaded && el('button', { class: 'round', 'aria-label': 'Money settings', onclick: openMoneySettings, html: svg('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>') }));
+  const ms = M.loaded ? M.model.months : [];
+  moneyEl.replaceChildren(el('div', { class: 'inner' }, head,
+    ms.length ? [segmented([['month', 'Month'], ['savings', 'Savings']], mTab, v => { mTab = v; renderMoney(); moneyEl.scrollTop = 0; }), mTab === 'month' ? drawMonth(ms) : drawSavings(ms)]
+      : el('p', { class: 'hint' }, M.tried ? "Can't load your payments right now" : 'Loading…')));
+  moneyEl.scrollTop = top;
+}
+views.money = { render: renderMoney };

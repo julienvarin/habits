@@ -116,6 +116,15 @@ create table if not exists meals (
 );
 alter table meals enable row level security;
 
+-- Money tab: 'config' (categorising rules), 'overrides' (your own tags and
+-- settings) and 'rows-YYYY-MM' (bank payments). Personal, so never in the repo.
+create table if not exists money (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table money enable row level security;
+
 -- Web Push subscriptions for the daily reminder (one row per device).
 create table if not exists push_subscriptions (
   endpoint text primary key,
@@ -163,7 +172,7 @@ grant execute on function is_owner() to authenticated;
 -- below then limit them to allowed_users.
 grant usage on schema public to authenticated;
 grant select, insert, update, delete
-  on habits, entries, todos, journal, push_subscriptions, weights, prefs, meals
+  on habits, entries, todos, journal, push_subscriptions, weights, prefs, meals, money
   to authenticated;
 -- The Edge Functions (reminder) use the service role; RLS doesn't apply to
 -- it, but it still needs table privileges in projects without default grants.
@@ -173,7 +182,7 @@ grant all on all tables in schema public to service_role;
 do $$
 declare t text;
 begin
-  foreach t in array array['habits', 'entries', 'todos', 'journal', 'push_subscriptions', 'weights', 'prefs', 'meals'] loop
+  foreach t in array array['habits', 'entries', 'todos', 'journal', 'push_subscriptions', 'weights', 'prefs', 'meals', 'money'] loop
     execute format('drop policy if exists "anon all" on %I', t);
     execute format('drop policy if exists "owner all" on %I', t);
     execute format('create policy "owner all" on %I for all to authenticated using (is_owner()) with check (is_owner())', t);
