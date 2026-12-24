@@ -133,6 +133,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     const long = await open({ width: 320, height: 568, data: { ical: fake.ical.replace('Dentist', 'A very long appointment name <i>that</i> keeps going and going') } });
     const badly = await sideways(long.page);
     check('A long event name is cut, money stays visible', !badly.length && await long.pane.locator('[data-go=money]').evaluate(n => n.getBoundingClientRect().right <= innerWidth) && await long.pane.locator('.glance i').count() === 0, badly);
+    check('A long event name does not cover its time', await long.pane.locator('[data-go=events] b').evaluate(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= b.nextElementSibling.getBoundingClientRect().left));
     await shot(long.page, 'today-long-event');
     await long.ctx.close();
     const late = await open({ now: '2026-12-24T22:00:00+01:00' });

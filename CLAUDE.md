@@ -15,6 +15,6 @@ Read before changing things: `docs/PRODUCT.md` (what belongs in it), `docs/DESIG
 - `today.js`: Today and swiping. `habits.js`: icons, streaks, habit sheets. `lists.js`, `money.js`: their tabs.
 - `money-engine.js`: sorts payments and builds months. Generic; the rules are in the private `money` table.
 - `extras.js`: weather, calendar, record of the day. Each one is simply absent if it can't load.
-- `supabase.js`: sign-in and database calls. Tasks live in the `fortoday` schema, the rest in `public`.
+- `supabase.js`: sign-in and database calls. Tasks live in the `fortoday` schema, which was created by the `for-today` repo and is not in `schema.sql`; the rest is in `public`.
 - `supabase/functions/`: `morning` (calendar), `reminder` (23:00 push). `widget/`: the iPhone widget, reads the same tables.
 - Scripts are plain globals loaded in order by `index.html`; a new file must be added there.
