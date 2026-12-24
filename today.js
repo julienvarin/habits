@@ -65,6 +65,15 @@ function leftoversHTML(l) {
       `<button class="mini" data-left="drop" aria-label="Delete">${ICON.x}</button><button class="mini" data-left="done" aria-label="Done">${ICON.check}</button><button class="mini go" data-left="move" aria-label="Move to today">${ICON.sun}</button></div>`).join('') + (more > 0 ? `<p class="left-more">+${more}</p>` : '') + '</section>';
 }
 
+// The two things worth knowing at a glance: what's next, and what's left to spend.
+function glanceHTML() {
+  const now = new Date(), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const next = X.day === dayKey(today()) && X.events.find(e => e.time && e.time >= hm), m = moneyGlance();
+  return (next ? `<button class="pill" data-go="events"><b>${next.time}</b><span>${esc(next.title)}</span></button>` : '') +
+    (m ? `<button class="pill" data-go="money">${m[0] ? `<b>${m[0]}</b>` : ''}<span>${m[1]}</span></button>` : '');
+}
+function drawGlance() { const g = $('.glance', panes[1]), h = glanceHTML(); if (g && g.innerHTML !== h) g.innerHTML = h; }
+
 function renderPane(pane, d) {
   const k = dayKey(d), n = diffDays(d, today()), isToday = n === 0;
   const title = { 0: 'Today', 1: 'Tomorrow', '-1': 'Yesterday' }[n] || fmt(d, { weekday: 'long' });
@@ -73,6 +82,7 @@ function renderPane(pane, d) {
   pane.dataset.key = k;
   pane.innerHTML = '<div class="scroll">' +
     `<header class="head"><div><p>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}${isToday && X.weather ? ` · ${esc(X.weather)}` : ''}</p><h1>${title}</h1></div>${RING}</header>` +
+    (isToday ? `<div class="glance">${glanceHTML()}</div>` : '') +
     (l ? leftoversHTML(l) : '') +
     (n <= 0 ? `<div class="tiles">${S.habits.map(h => tileHTML(h, k)).join('')}</div>` : '') +
     `<ul class="tasks">${tasksOf(k).map(taskHTML).join('')}</ul>` +
@@ -276,6 +286,13 @@ track.addEventListener('keydown', e => {
 track.addEventListener('focusout', e => { if (e.target.matches('.add input')) submitAdd(e.target); });
 
 track.addEventListener('click', e => {
+  const go = e.target.closest('[data-go]');
+  if (go) {
+    haptic();
+    if (go.dataset.go === 'money') { openMoneyMonth(); return; }
+    $('.events', go.closest('.pane')).scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
   const b = e.target.closest('[data-left]');
   if (!b) return;
   haptic();

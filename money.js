@@ -5,6 +5,7 @@
 const E = window.MoneyEngine, moneyEl = $('#view-money');
 const M = { cfg: null, ov: {}, rows: {}, model: null, loaded: false, tried: false };
 let mTab = 'month', mSel = null, slice = null, small = false;
+const STALE = 7; // days without new payments before the numbers can't be trusted
 const open = new Set(), skipped = new Set();
 
 const eur = n => (Math.round(n) < 0 ? '−' : '') + '€' + Math.abs(Math.round(n)).toLocaleString('en-US');
@@ -44,7 +45,7 @@ async function loadMoney() {
     }
   } catch { /* keep the cached copy */ }
   M.tried = true;
-  if (view === 'money') refresh();
+  if (view === 'money') refresh(); else if (view === 'today') drawGlance();
 }
 function saveOv(next, msg) {
   const before = M.ov;
@@ -74,6 +75,18 @@ async function addCSV(file) {
 }
 const csvInput = el('input', { type: 'file', accept: '.csv,text/csv,text/comma-separated-values', hidden: true, onchange: e => { if (e.target.files[0]) addCSV(e.target.files[0]); e.target.value = ''; } });
 document.body.append(csvInput);
+
+/* ---------- On Today ---------- */
+// [amount, words], or null when there's nothing useful to say. Old data says so instead of guessing.
+function moneyGlance() {
+  if (!M.loaded || !M.model.months.length) return null;
+  const ms = M.model.months, i = ms.length - 1, age = E.span(M.model.last, dayKey(today()));
+  if (age >= STALE) return ['', `Money · ${age} days old`];
+  const p = plan(ms, i);
+  if (p.left < 0) return [eur(-p.left), 'over budget'];
+  return p.days > 0 ? [eur(p.left / p.days), 'a day'] : null;
+}
+function openMoneyMonth() { mTab = 'month'; mSel = M.model.months.at(-1).id; slice = null; show('money'); moneyEl.scrollTop = 0; }
 
 /* ---------- Month ---------- */
 const sumOf = (m, cs, b) => cs.reduce((s, c) => s + (!b || (E.CATS[c] && E.CATS[c].b === b) ? m.cats[c] || 0 : 0), 0);
@@ -168,8 +181,8 @@ function drawMonth(ms) {
     el('div', { class: 'card' }, donut(m, p),
       slice === 'Bills due' ? el('div', { class: 'inside' }, p.due.map(x => el('div', { class: 'pay' }, el('span', null, x.m), el('b', null, eur(x.v)))))
         : el('div', { class: 'stats' }, [['Earned', m.income], ['Spent', m.spent], ['Kept', m.kept]].map(([a, b]) => el('div', null, el('span', null, a), el('b', { class: b < 0 ? 'neg' : '' }, eur(b)))))),
-    (age >= 7 || n > 0) && el('div', { class: 'nudges' },
-      age >= 7 && el('button', { class: 'pill', onclick: () => csvInput.click() }, `Add CSV · ${age} days old`),
+    (age >= STALE || n > 0) && el('div', { class: 'nudges' },
+      age >= STALE && el('button', { class: 'pill', onclick: () => csvInput.click() }, `Add CSV · ${age} days old`),
       n > 0 && el('button', { class: 'pill', onclick: openSort }, 'To sort', el('b', null, n))),
     el('div', { class: 'card' }, whereItWent(m, base)),
     el('div', { class: 'card' }, columns(show, (x, X0, w, y) => bar(X0, w, y(0), y(x.needs), '--needs') + bar(X0, w, y(x.needs) - 1.5, y(x.spent), '--wants') + mark(X0, w, y(x.income)), hi, 0),

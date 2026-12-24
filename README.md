@@ -42,7 +42,7 @@ appear on their own. Without the token, paste `schema.sql` into the SQL editor.
 
 ## Supabase functions (free tier)
 
-- `morning`: calendar (iCal) for Today (also departures and news, no longer shown),
+- `morning`: calendar (iCal) and record of the day for Today,
   fetched server-side because browsers can't read them directly.
 - `reminder`: the 23:00 push notification when habits are left unticked.
 
@@ -52,6 +52,8 @@ The GitHub Pages workflow deploys both once these repo secrets exist
 - `SUPABASE_ACCESS_TOKEN`: create one at https://supabase.com/dashboard/account/tokens
 - `JULIEN_CALENDAR_ICAL_URL`: Google Calendar → Settings → your calendar →
   "Secret address in iCal format" (pushed to the function as its `ICAL_URL` secret)
+- `DISCOGS_USERNAME`, `DISCOGS_TOKEN`: record of the day (discogs.com → Settings → Developers);
+  passed to the function only, never to the website
 - `SUPABASE_URL`: already used for `config.js`
 
 Manual alternative:
@@ -96,6 +98,10 @@ Just open `index.html` in a browser, or:
 ```sh
 python3 -m http.server 8000
 ```
+
+## Checks
+
+`node tools/verify/run.js` opens the app with invented data and tests it (needs Playwright). Guidance for changes is in `CLAUDE.md` and `docs/`.
 
 ## Deploy
 

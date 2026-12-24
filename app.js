@@ -88,4 +88,4 @@ wake();
 readReminder().catch(() => {});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 addEventListener('online', wake);
-setInterval(() => { if (document.visibilityState === 'visible') { if (shownDay !== dayKey(today())) wake(); else flush(); } }, 30e3);
+setInterval(() => { if (document.visibilityState === 'visible') { if (shownDay !== dayKey(today())) wake(); else { flush(); if (view === 'today') drawGlance(); } } }, 30e3);

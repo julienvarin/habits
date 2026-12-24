@@ -1,0 +1,19 @@
+# What we protect, and from whom
+
+One person uses this. The code and the website are public; the data is not.
+
+**Worth protecting:** bank payments, the calendar, tasks, habit history.
+
+## What to assume
+- Anyone can read this repo and every file on the site, **including `config.js`**. Only values meant to be public may go in it. The Supabase URL and publishable key are; a personal access token is not.
+- Anyone can call the database with that public key. The only thing stopping them is row-level security: `is_owner()` in `public`, the signed-in user's id in `fortoday`.
+- Text from the calendar, Discogs and bank files is written by strangers.
+
+## So
+- A new table gets RLS **and** the owner policy in the same change (add it to both lists in `schema.sql`).
+- A secret goes in a Supabase function's secrets, and the function checks `isOwner` before answering.
+- `esc()` on every value put into an HTML string; otherwise use `el()`.
+- `reminder` accepts unsigned calls on purpose: it can send at most one fixed reminder a day.
+
+## Not worth effort
+Several users, roles, rate limits, someone holding the unlocked phone. Keep the code simple instead.
