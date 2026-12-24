@@ -146,6 +146,14 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     check('A long event name does not cover its time', await long.pane.locator('[data-go=events] b').evaluate(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= b.nextElementSibling.getBoundingClientRect().left));
     await shot(long.page, 'today-long-event');
     await long.ctx.close();
+    const allDay = fake.ical.replace('END:VCALENDAR', 'BEGIN:VEVENT\r\nUID:run\r\nDTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261225\r\nSUMMARY:Easy run\r\nEND:VEVENT\r\nEND:VCALENDAR');
+    const run = await open({ data: { ical: allDay } });
+    check('A timed event comes before an all-day one', /14:30/.test(await run.pane.locator('.glance').innerText()));
+    await run.ctx.close();
+    const rest = await open({ now: '2026-12-24T20:00:00+01:00', data: { ical: allDay } });
+    check('With no timed event left, the all-day one shows', /Easy run/.test(await rest.pane.locator('.glance').innerText()), await rest.pane.locator('.glance').innerText());
+    await shot(rest.page, 'today-all-day');
+    await rest.ctx.close();
     const late = await open({ now: '2026-12-24T22:00:00+01:00' });
     check('Evening: finished events leave the glance', await late.pane.locator('[data-go=events]').count() === 0);
     await late.ctx.close();

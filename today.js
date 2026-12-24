@@ -68,8 +68,9 @@ function leftoversHTML(l) {
 // The two things worth knowing at a glance: what's next, and what's left to spend.
 function glanceHTML() {
   const now = new Date(), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const next = X.day === dayKey(today()) && X.events.find(e => e.time && e.time >= hm), m = moneyGlance();
-  return (next ? `<button class="pill" data-go="events"><b>${next.time}</b><span>${esc(next.title)}</span></button>` : '') +
+  const evs = X.day === dayKey(today()) ? X.events : [], m = moneyGlance();
+  const next = evs.find(e => e.time && e.time >= hm) || evs.find(e => !e.time); // all-day: a run, a trip
+  return (next ? `<button class="pill" data-go="events">${next.time ? `<b>${next.time}</b>` : ''}<span>${esc(next.title)}</span></button>` : '') +
     (m ? `<button class="pill" data-go="money">${m[0] ? `<b>${m[0]}</b>` : ''}<span>${m[1]}</span></button>` : '');
 }
 function drawGlance() { const g = $('.glance', panes[1]), h = glanceHTML(); if (g && g.innerHTML !== h) g.innerHTML = h; }
