@@ -15,7 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A broken app never replaces the working one.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install --no-save playwright@1 && npx playwright install --with-deps chromium
+      - run: node tools/verify/run.js shots
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screenshots
+          path: shots
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
     env:
       HAS_SUPABASE_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
@@ -30,8 +45,6 @@ jobs:
           cat > config.js << 'SCRIPT'
           window.SUPABASE_URL = "${{ secrets.SUPABASE_URL }}";
           window.SUPABASE_ANON_KEY = "${{ secrets.SUPABASE_ANON_KEY }}";
-          window.DISCOGS_USERNAME = "${{ secrets.DISCOGS_USERNAME }}";
-          window.DISCOGS_TOKEN = "${{ secrets.DISCOGS_TOKEN }}";
           SCRIPT
 
       - uses: actions/configure-pages@v5
@@ -59,7 +72,7 @@ jobs:
           echo "HTTP $STATUS"
           if [ "$STATUS" -ge 300 ]; then cat /tmp/schema.out; exit 1; fi
 
-      # Deploys the Supabase functions (morning: calendar, U7, news feeds;
+      # Deploys the Supabase functions (morning: calendar, record of the day;
       # reminder: daily push notification) and sets their secrets. Skipped until the SUPABASE_ACCESS_TOKEN secret is added.
       - uses: supabase/setup-cli@v1
         if: env.HAS_SUPABASE_TOKEN == 'true'
@@ -72,6 +85,8 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           ICAL_URL: ${{ secrets.JULIEN_CALENDAR_ICAL_URL }}
+          DISCOGS_USERNAME: ${{ secrets.DISCOGS_USERNAME }}
+          DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
           ALLOWED_ORIGINS: https://${{ github.repository_owner }}.github.io,http://localhost:8000
         run: |
           REF=$(echo "$SUPABASE_URL" | sed -E 's#^https://([^.]+)\..*#\1#')
@@ -80,5 +95,8 @@ jobs:
             supabase secrets set --yes --project-ref "$REF" ICAL_URL="$ICAL_URL" ALLOWED_ORIGINS="$ALLOWED_ORIGINS"
           else
             supabase secrets set --yes --project-ref "$REF" ALLOWED_ORIGINS="$ALLOWED_ORIGINS"
+          fi
+          if [ -n "$DISCOGS_TOKEN" ]; then
+            supabase secrets set --yes --project-ref "$REF" DISCOGS_USERNAME="$DISCOGS_USERNAME" DISCOGS_TOKEN="$DISCOGS_TOKEN"
           fi
 

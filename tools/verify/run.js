@@ -18,6 +18,13 @@ const server = http.createServer((q, s) => {
 let failed = 0, ran = 0;
 const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || got === undefined ? '' : ' (got ' + JSON.stringify(got) + ')'}`); };
 
+{
+  // Everything written to config.js is public, so only these two may be.
+  const yml = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+  const names = [...yml.matchAll(/window\.(\w+)\s*=/g)].map(m => m[1]).sort();
+  check('The website gets no private key', names.join() === 'SUPABASE_ANON_KEY,SUPABASE_URL', names);
+}
+
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const home = `http://127.0.0.1:${server.address().port}/`;
@@ -32,6 +39,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
       const q = r.request(), u = new URL(q.url());
       if (net.down) return r.abort('internetdisconnected');
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } });
+      if (u.searchParams.get('source') === 'record') return json(r, { artist: 'Example Artist', title: 'Example Record', cover: '', url: 'https://www.discogs.com/release/1' });
       if (u.pathname.endsWith('/functions/v1/morning')) return r.fulfill({ status: 200, contentType: 'text/calendar', headers: { 'Access-Control-Allow-Origin': '*' }, body: d.ical });
       if (u.hostname.startsWith('geocoding')) return json(r, { results: [{ latitude: 52.5, longitude: 13.4 }] });
       if (u.hostname.includes('open-meteo')) return json(r, { current: { temperature_2m: 4, weather_code: 3, is_day: 1 } });
@@ -84,6 +92,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     check('Today shows every habit', await pane.locator('.tile').count() === 8, await pane.locator('.tile').count());
     check('Today shows the tasks', await pane.locator('.task').count() === 3);
     check('Calendar shows', (await pane.locator('.events').innerText()).includes('Dentist'));
+
+    check('Record of the day shows', (await pane.locator('.record').innerText()).includes('Example Record'));
 
     await pane.locator('.tile').nth(3).tap();
     await page.waitForTimeout(400);

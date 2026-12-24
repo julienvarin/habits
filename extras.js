@@ -84,17 +84,12 @@ async function loadCalendar() {
   if (r.ok) X.events = eventsOn(await r.text(), today());
 }
 
-/* ---------- Record of the day (Discogs collection) ---------- */
+/* ---------- Record of the day (Discogs, through the `morning` function) ---------- */
 async function loadRecord() {
-  const user = window.DISCOGS_USERNAME, token = window.DISCOGS_TOKEN;
-  if (X.record || !user || !token || /^REPLACE_ME/.test(user + token)) return;
-  const url = `https://api.discogs.com/users/${encodeURIComponent(user)}/collection/folders/0/releases?per_page=1&sort=added&sort_order=asc&page=`;
-  const headers = { Authorization: `Discogs token=${token}` };
-  const total = (await getJSON(url + 1, { headers })).pagination.items;
-  if (!total) return;
+  if (X.record) return;
   const d = today(), seed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-  const rel = (await getJSON(url + (seed % total + 1), { headers })).releases[0].basic_information;
-  X.record = { artist: rel.artists.map(a => a.name.replace(/\s*\(\d+\)$/, '')).join(', '), title: rel.title, cover: rel.cover_image || rel.thumb || '', url: 'https://www.discogs.com/release/' + rel.id };
+  const r = await getJSON(`${window.SUPABASE_URL}/functions/v1/morning?source=record&seed=${seed}`, { headers: await auth.headers() });
+  if (r.title) X.record = r;
 }
 
 async function loadExtras(force) {
