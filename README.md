@@ -97,6 +97,10 @@ Just open `index.html` in a browser, or:
 python3 -m http.server 8000
 ```
 
+## Checks
+
+`node tools/verify/run.js` opens the app with invented data and tests it (needs Playwright). Guidance for changes is in `CLAUDE.md` and `docs/`.
+
 ## Deploy
 
 Repo is served from `main` branch root via GitHub Pages.

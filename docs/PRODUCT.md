@@ -1,0 +1,18 @@
+# What this app is
+
+The one place to look each day. It replaced several overlapping apps, so its job is to stay small.
+
+## Principles
+1. **Today answers "what now?"** in one look: habits, tasks, the next event, what's left to spend.
+2. **Ticking a habit is the main action.** It takes one tap from opening the app. Nothing gets in front of it.
+3. **Everything else is one tap away**, not on Today. History is behind the chart button, details are in Lists and Money.
+4. **Something new on Today replaces something**, or shows only when it matters and disappears when it doesn't.
+5. **No guilt.** Missed things get one short Catch up card, closable for the day. No red counts, no nagging.
+6. **Works offline, never loses a tap.**
+7. **Don't show a number that may be wrong.** Old bank data says how old it is instead.
+
+## Today, top to bottom
+Date and weather · glance (next event, money per day) · Catch up · habits · tasks · calendar · record of the day.
+
+## Taken out on purpose
+Stress board, stats dashboard, journal, weight, meals, news, departures. Don't bring them back unless the owner asks. Their tables still hold data, so don't drop them.

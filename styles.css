@@ -105,6 +105,13 @@ main, #view-today { position: absolute; inset: 0; overflow: hidden; overflow: cl
 .ring-check { fill: none; stroke: #141414; stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 .ring.full .ring-fill { transform: scale(1); } .ring.full .ring-check { opacity: 1; }
 
+.glance { display: flex; gap: 8px; margin-bottom: 14px; }
+.glance:empty { display: none; }
+.glance .pill { flex: 0 1 auto; padding: 0 15px; font-size: 15px; gap: 7px; }
+.glance .pill[data-go=money] { flex: none; }
+.glance .pill b { font-size: inherit; color: var(--ink); }
+.glance span { color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 12px 8px; margin-bottom: 20px; }
 .tile { text-align: center; cursor: pointer; transition: transform .45s var(--pop); }
 .tile.pressed { transform: scale(.9); transition-duration: .12s; }
