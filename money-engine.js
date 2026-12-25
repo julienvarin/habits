@@ -33,11 +33,10 @@
 
   const txKey = t => t.d + '|' + t.p + '|' + t.a;
 
-  // Order: single-payment tags, one-offs, your rules, your merchant tags, built-in rules, tags given to a guess.
+  // Order: single-payment tags, your rules, your merchant tags, one-offs, built-in rules, tags given to a guess.
   function classify(t, o) {
     const k = txKey(t), name = normName(t.p);
     if (o.txn && o.txn[k]) return { c: o.txn[k], by: 'you' };
-    if (CFG.fix && CFG.fix[k]) return { c: CFG.fix[k], by: 'one-off' };
     if (o.rules) {
       for (const id of Object.keys(o.rules).sort()) {
         const r = o.rules[id];
@@ -45,6 +44,7 @@
       }
     }
     if (o.merchant && o.merchant[name]) return { c: o.merchant[name], by: 'you' };
+    if (CFG.fix && CFG.fix[k]) return { c: CFG.fix[k], by: 'one-off' };
     const r = RULES.find(r => (!r.p || r.p.test(t.p)) && (!r.r || r.r.test(t.r || '')) && (!r.x || r.x(t)));
     const hit = r ? { c: r.c, by: 'rule', weak: r.weak } : { c: t.a > 0 ? 'Friends & family' : 'Other', by: 'rule', weak: true };
     if (hit.weak && o.soft && o.soft[name]) return { c: o.soft[name], by: 'you' };
@@ -148,19 +148,25 @@
   function build(rows, o) {
     const tx = rows.map(t => ({ ...t, ...classify(t, o), m: normName(t.p), k: txKey(t) }));
     for (const k in CATS) CATS[k].b = (o.bucket && o.bucket[k]) || CFG.cats[k].b;
-    const sal = tx.filter(t => t.c === 'Salary');
     const last = tx.length ? tx[tx.length - 1].d : null;
+    const sal = tx.filter(t => t.c === 'Salary');
+    // "Got paid" before the bank file shows it: stands in until the real salary is there.
+    const prev = sal[sal.length - 1];
+    if (o.paid && prev && span(prev.d, o.paid.d) > 7) {
+      const t = { d: o.paid.d, p: 'Salary', a: o.paid.a, type: '', r: '', cur: '', iban: '', c: 'Salary', by: 'you', m: 'Salary', k: 'paid', pending: true };
+      sal.push(t); tx.push(t);
+    }
     const months = [];
     sal.forEach(s => {
       const mid = dt(addDays(s.d, 15)), y = mid.getUTCFullYear(), mo = mid.getUTCMonth();
       const id = y + '-' + String(mo + 1).padStart(2, '0');
       if (months.length && months[months.length - 1].id === id) return; // two salaries in a month: keep the first cycle
-      months.push({ id, short: MON[mo], long: MONL[mo] + ' ' + y, start: s.d });
+      months.push({ id, short: MON[mo], long: MONL[mo] + ' ' + y, start: s.d, pending: !!s.pending });
     });
     months.forEach((m, i) => {
       const next = months[i + 1];
       m.partial = !next;
-      m.end = next ? addDays(next.start, -1) : last;
+      m.end = next ? addDays(next.start, -1) : last > m.start ? last : m.start;
       m.rows = tx.filter(t => t.d >= m.start && t.d <= m.end);
       const cats = {}; for (const k in CATS) cats[k] = 0;
       let income = 0, moved = 0, needs = 0, wants = 0;
@@ -172,6 +178,11 @@
       }
       for (const k in cats) if (CATS[k].b === 'needs') needs += cats[k]; else wants += cats[k];
       Object.assign(m, { cats, income, needs, wants, moved, pots, spent: needs + wants, kept: income - needs - wants });
+    });
+    // Paid early this time last year (December, usually)? Expect the same day.
+    months.forEach(m => {
+      const ago = months.findIndex(x => x.id === (+m.id.slice(0, 4) - 1) + m.id.slice(4)), after = ago >= 0 && months[ago + 1];
+      if (after && +after.start.slice(5, 7) === +m.id.slice(5) && +after.start.slice(8) <= (CFG.payday || 26) - 3) m.early = +after.start.slice(8);
     });
     return { months, tx, last };
   }
@@ -192,8 +203,8 @@
   // Next payday: the usual day of the month, or the Monday after a weekend.
   function payday(m, o) {
     if (o.payday && o.payday > m.start) return o.payday;
-    const s = dt(m.start), d = new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, CFG.payday || 26, 12));
-    while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + 1);
+    const d = new Date(Date.UTC(+m.id.slice(0, 4), +m.id.slice(5) - 1, m.early || CFG.payday || 26, 12));
+    while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + (m.early ? -1 : 1));
     return d.toISOString().slice(0, 10);
   }
 

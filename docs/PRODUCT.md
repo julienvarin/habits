@@ -9,7 +9,8 @@ The one place to look each day. It replaced several overlapping apps, so its job
 4. **Something new on Today replaces something**, or shows only when it matters and disappears when it doesn't.
 5. **No guilt.** Missed things get one short Catch up card, closable for the day. No red counts, no nagging.
 6. **Works offline, never loses a tap.**
-7. **Don't show a number that may be wrong.** Old bank data says how old it is instead.
+7. **A month runs from salary to salary.** "Got paid" starts the next one before the bank file shows it.
+8. **Don't show a number that may be wrong.** Old bank data says how old it is instead.
 
 ## Today, top to bottom
 Date and weather · glance (next event, money per day) · Catch up · habits · tasks · calendar · record of the day.

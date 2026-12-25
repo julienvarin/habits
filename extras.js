@@ -86,7 +86,7 @@ async function loadCalendar() {
 
 /* ---------- Record of the day (Discogs, through the `morning` function) ---------- */
 async function loadRecord() {
-  if (X.record) return;
+  if (X.record && X.record.tracks) return;
   const d = today(), seed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
   const r = await getJSON(`${window.SUPABASE_URL}/functions/v1/morning?source=record&seed=${seed}`, { headers: await auth.headers() });
   if (r.title) X.record = r;

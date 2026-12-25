@@ -30,4 +30,15 @@ const ical = ['BEGIN:VCALENDAR',
   ...[['080000', 'Stand-up'], ['143000', 'Dentist'], ['190000', 'Dinner with friends']].flatMap(([t, s], i) => ['BEGIN:VEVENT', `UID:e${i}`, `DTSTART;TZID=Europe/Berlin:20261224T${t}`, `SUMMARY:${s}`, 'END:VEVENT']),
   'END:VCALENDAR'].join('\r\n');
 
-module.exports = { NOW, day, habits, entries, tasks, todos, money, ical };
+const record = { artist: 'Example Artist', title: 'Example Record', cover: '', url: 'https://www.discogs.com/release/1',
+  notes: [{ name: 'Genre', value: 'Deep <b>house</b>' }, { name: 'Notes', value: 'B1 is the one\nPlay it late' }],
+  tracks: [{ pos: 'A1', title: 'First Song', yt: 'aaaaaaaaaaa' }, { pos: 'A2', title: 'Not Online', yt: '' }, { pos: 'B1', title: 'Second Song', yt: 'bbbbbbbbbbb' }] };
+// Stands in for YouTube's player: same messages, no sound.
+const youtube = `<body style="margin:0;background:#345"><script>
+  let id = location.pathname.split('/').pop(), state = 1; const tell = () => parent.postMessage(JSON.stringify({ event: 'infoDelivery', info: { playerState: state, id } }), '*');
+  addEventListener('message', e => { const d = JSON.parse(e.data);
+    if (d.func === 'loadVideoById') { id = d.args[0]; state = 1; } if (d.func === 'pauseVideo') state = 2; if (d.func === 'playVideo') state = 1; document.title = id; tell(); });
+  window.end = () => { state = 0; tell(); }; window.now = () => id + state; window.born = Math.random();
+</script>`;
+
+module.exports = { record, youtube, NOW, day, habits, entries, tasks, todos, money, ical };

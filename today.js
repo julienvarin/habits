@@ -89,7 +89,7 @@ function renderPane(pane, d) {
     `<ul class="tasks">${tasksOf(k).map(taskHTML).join('')}</ul>` +
     `<label class="add"><span class="plus">${ICON.plus}</span><input placeholder="Add" aria-label="Add a task" autocomplete="off" autocapitalize="sentences" enterkeyhint="enter"></label>` +
     (isToday && X.events.length ? `<div class="card events">${X.events.map(e => `<div><b>${e.time || '•'}</b><span>${esc(e.title)}</span></div>`).join('')}</div>` : '') +
-    (isToday && X.record ? `<a class="card record" href="${esc(X.record.url)}" target="_blank" rel="noopener"><img src="${esc(X.record.cover)}" alt=""><span><b>${esc(X.record.title)}</b>${esc(X.record.artist)}</span></a>` : '') +
+    (isToday && X.record ? recordHTML(X.record) : '') +
     '</div>';
   $('.scroll', pane).scrollTop = top;
   drawRing(pane);
@@ -290,6 +290,7 @@ track.addEventListener('click', e => {
   const go = e.target.closest('[data-go]');
   if (go) {
     haptic();
+    if (go.dataset.go === 'record') { openPlayer(X.record); return; }
     if (go.dataset.go === 'money') { openMoneyMonth(); return; }
     $('.events', go.closest('.pane')).scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;

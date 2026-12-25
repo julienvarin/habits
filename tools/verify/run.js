@@ -25,13 +25,29 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   check('The website gets no private key', names.join() === 'SUPABASE_ANON_KEY,SUPABASE_URL', names);
 }
 
+{
+  // Months end on the day the salary comes in.
+  const E = require(path.join(ROOT, 'money-engine.js'));
+  E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
+  const t = (d, p, a) => ({ d, p, a, type: '', r: '', cur: '', iban: '' });
+  const rows = [t('2025-11-26', 'Boss', 100), t('2025-12-22', 'Boss', 100), t('2026-01-26', 'Boss', 100), t('2026-10-26', 'Boss', 100), t('2026-11-26', 'Boss', 100), t('2026-11-28', 'Shop', -10), t('2026-12-22', 'Shop', -5)];
+  const ms = o => E.build(rows, o).months, last = o => ms(o).at(-1);
+  check('December pay is expected early if it was last year', E.payday(last({}), {}) === '2026-12-22', E.payday(last({}), {}));
+  check('Other months keep the usual payday, Monday after a weekend', E.payday(ms({})[2], {}) === '2026-02-26' && E.payday(ms({})[3], {}) === '2026-11-26');
+  const paid = { paid: { d: '2026-12-22', a: 120 } }, p = ms(paid);
+  check('Got paid closes the month the day before', p.at(-2).end === '2026-12-21' && !p.at(-2).partial && p.at(-2).spent === 10 && p.at(-1).id === '2027-01' && p.at(-1).income === 120 && p.at(-1).spent === 5, p.slice(-2).map(m => [m.id, m.end, m.spent, m.income]));
+  const real = E.build([...rows, t('2026-12-23', 'Boss', 111)], paid).months;
+  check('The real salary replaces it', real.length === p.length && real.at(-1).income === 111 && !real.at(-1).pending && real.at(-1).start === '2026-12-23');
+  check('Changing a whole shop also changes its one-offs', ms({ merchant: { Shop: 'Shopping' } }).at(-1).cats.Shopping === 15);
+}
+
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const home = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch();
 
   async function open({ width = 393, height = 852, scheme = 'light', prefs = {}, data = {}, now = fake.NOW } = {}) {
-    const d = { ...structuredClone({ habits: fake.habits, entries: fake.entries, tasks: fake.tasks, todos: fake.todos, money: fake.money, ical: fake.ical }), ...data };
+    const d = { ...structuredClone({ habits: fake.habits, entries: fake.entries, tasks: fake.tasks, todos: fake.todos, money: fake.money, ical: fake.ical, record: fake.record }), ...data };
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: scheme, timezoneId: 'Europe/Berlin', locale: 'en-GB', serviceWorkers: 'block' });
     const net = { down: false }, writes = [], errors = [];
     const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
@@ -39,7 +55,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
       const q = r.request(), u = new URL(q.url());
       if (net.down) return r.abort('internetdisconnected');
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } });
-      if (u.searchParams.get('source') === 'record') return json(r, { artist: 'Example Artist', title: 'Example Record', cover: '', url: 'https://www.discogs.com/release/1' });
+      if (u.searchParams.get('source') === 'record') return json(r, d.record);
+      if (u.origin === 'https://www.youtube.com') return r.fulfill({ contentType: 'text/html', body: fake.youtube });
       if (u.pathname.endsWith('/functions/v1/morning')) return r.fulfill({ status: 200, contentType: 'text/calendar', headers: { 'Access-Control-Allow-Origin': '*' }, body: d.ical });
       if (u.hostname.startsWith('geocoding')) return json(r, { results: [{ latitude: 52.5, longitude: 13.4 }] });
       if (u.hostname.includes('open-meteo')) return json(r, { current: { temperature_2m: 4, weather_code: 3, is_day: 1 } });
@@ -178,6 +195,81 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await shot(page, 'money');
     check('No errors on Lists and Money', !a.errors.length, a.errors);
     await a.ctx.close();
+  });
+
+  // --- Record: plays inside the app
+  groups.push(async () => {
+    const a = await open(), { page, pane } = a, P = page.locator('#player');
+    const yt = () => page.frames().find(f => f.url().startsWith('https://www.youtube.com'));
+    check('My notes show on the record', /B1 is the one/.test(await pane.locator('.record').innerText()));
+    await pane.locator('.record').scrollIntoViewIfNeeded(); await shot(page, 'today-record');
+    await pane.locator('.record').tap(); await page.waitForTimeout(900);
+    check('Tapping the record plays it here', a.ctx.pages().length === 1 && await yt().evaluate('now()') === 'aaaaaaaaaaa1');
+    check('Its notes show in full, never as HTML', /Play it late/.test(await P.innerText()) && /Deep <b>house<\/b>/.test(await P.innerText()));
+    check('A song without a video cannot be tapped', await P.locator('.song').nth(1).isDisabled());
+    await shot(page, 'player');
+    const born = await yt().evaluate('born');
+    await yt().evaluate('end()'); await page.waitForTimeout(300);
+    check('The next song follows, skipping what is missing', await yt().evaluate('now()') === 'bbbbbbbbbbb1' && await P.locator('.song').nth(2).getAttribute('aria-current') === 'true');
+    await P.locator('.down').tap(); await page.waitForTimeout(300);
+    await pane.locator('.tile').first().tap();
+    await page.locator('#tabs [data-v=money]').tap(); await page.waitForTimeout(300);
+    check('It keeps playing on other tabs', await yt().evaluate('born') === born && await yt().evaluate('now()') === 'bbbbbbbbbbb1' && /Second Song/.test(await P.innerText()));
+    await shot(page, 'player-small');
+    const over = await page.evaluate(() => document.querySelector('#player').getBoundingClientRect().bottom <= document.querySelector('#tabs').getBoundingClientRect().top);
+    check('The small player leaves the tabs free', over);
+    await P.locator('.toggle').tap(); await page.waitForTimeout(300);
+    check('Pause works', await yt().evaluate('now()') === 'bbbbbbbbbbb2' && await P.locator('.toggle').getAttribute('aria-label') === 'Play');
+    await P.locator('.bar-text').tap(); await page.waitForTimeout(300);
+    check('It opens again without restarting', await yt().evaluate('born') === born && await P.locator('.songs, .song').first().isVisible());
+    await P.getByLabel('Stop').tap(); await page.waitForTimeout(200);
+    check('Stop removes it', !yt() && await P.isHidden() && await page.evaluate(() => !document.querySelector('#app').inert));
+    check('No errors in the player', !a.errors.length, a.errors);
+    await a.ctx.close();
+    const none = await open({ width: 320, height: 568, prefs: { size: 3 }, data: { record: { ...fake.record, notes: [], tracks: [] } } });
+    await none.pane.locator('.record').tap(); await none.page.waitForTimeout(300);
+    check('A record with nothing to play still opens', /Example Record/.test(await none.page.locator('#player').innerText()) && !none.errors.length && none.page.frames().length === 1, none.errors);
+    await none.ctx.close();
+  });
+
+  // --- Money: payday, savings, categories
+  groups.push(async () => {
+    const a = await open(), { page } = a, V = page.locator('#view-money'), B = page.locator('#sheet-body');
+    const ov = () => a.writes.filter(w => w.table === 'money' && w.body.key === 'overrides').at(-1)?.body.value;
+    await page.locator('#tabs [data-v=money]').tap(); await page.waitForTimeout(300);
+    await V.getByText('Savings', { exact: true }).tap(); await page.waitForTimeout(200);
+    check('Savings: this month in euros', /€1,160\s*kept so far/.test(await V.innerText()), await V.innerText());
+    await shot(page, 'savings');
+    await V.getByLabel('Previous month').tap(); await page.waitForTimeout(200);
+    check('Savings: a finished month in euros', /€1,368\s*kept\n/.test(await V.innerText()) && /Not moved\s*€1,368/.test(await V.innerText()), await V.innerText());
+    await page.getByLabel('Money settings').tap(); await page.waitForTimeout(500);
+    await shot(page, 'money-settings');
+    await B.getByText('Shops and categories').tap(); await page.waitForTimeout(300);
+    await B.locator('input').fill('nood'); await page.waitForTimeout(200);
+    check('Shops can be searched', await B.locator('.line').count() === 1);
+    await shot(page, 'shops');
+    await B.locator('.line').tap(); await page.waitForTimeout(300);
+    await shot(page, 'shop');
+    await B.locator('.chip', { hasText: 'Groceries' }).tap(); await page.waitForTimeout(300);
+    check('A shop gets a new category', ov()?.merchant?.['Noodle Bar'] === 'Groceries' && /Groceries/.test(await B.locator('.line').innerText()));
+    await page.locator('#toast button').tap(); await page.waitForTimeout(300);
+    check('and Undo puts it back', !ov().merchant && /Eating out/.test(await B.locator('.line').innerText()), ov());
+    await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
+    await V.getByText('Month', { exact: true }).tap(); await V.getByLabel('Next month').tap(); await page.waitForTimeout(200);
+    await V.getByText('Got paid?').tap(); await page.waitForTimeout(500);
+    await shot(page, 'got-paid');
+    await B.locator('input[type=date]').fill('2026-12-23'); await B.locator('input[type=number]').fill('2600');
+    await B.getByText('Start new month').tap(); await page.waitForTimeout(500);
+    check('Got paid starts the next month', ov()?.paid?.d === '2026-12-23' && ov().paid.a === 2600 && /January 2027/.test(await V.innerText()) && /€2,600/.test(await V.innerText()), await V.innerText());
+    await shot(page, 'new-month');
+    await V.getByLabel('Previous month').tap(); await page.waitForTimeout(200);
+    check('and December ends the day before', /26 Nov – 22 Dec/.test(await V.innerText()) && /unspent/.test(await V.innerText()));
+    const bad = await sideways(page);
+    check('Money: nothing sticks out, no errors', !bad.length && !a.errors.length, [bad, a.errors]);
+    await a.ctx.close();
+    const late = await open({ now: '2026-12-28T10:00:00+01:00' });
+    check('On payday, Today asks instead of guessing', /Got paid\?/.test(await late.pane.locator('.glance').innerText()), await late.pane.locator('.glance').innerText());
+    await late.ctx.close();
   });
 
   // --- Looks: small phone, biggest text, dark, nothing there yet

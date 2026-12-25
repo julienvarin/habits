@@ -51,7 +51,7 @@ function saveOv(next, msg) {
   const before = M.ov;
   const put = v => { M.ov = v; commit({ t: 'money', k: 'overrides', v }); rebuild(); cacheMoney(); renderMoney(); };
   put(next);
-  if (msg) toast(msg, () => put(before));
+  if (msg) toast(msg, () => { put(before); sheetRefresh(); });
 }
 // Tag one payment, or everything from that name.
 function tag(t, cat, all) {
@@ -83,8 +83,9 @@ function moneyGlance() {
   const ms = M.model.months, i = ms.length - 1, age = E.span(M.model.last, dayKey(today()));
   if (age >= STALE) return ['', `Money · ${age} days old`];
   const p = plan(ms, i);
+  if (p.days <= 0) return ['', 'Got paid?'];
   if (p.left < 0) return [eur(-p.left), 'over budget'];
-  return p.days > 0 ? [eur(p.left / p.days), 'a day'] : null;
+  return [eur(p.left / p.days), 'a day'];
 }
 function openMoneyMonth() { mTab = 'month'; mSel = M.model.months.at(-1).id; slice = null; show('money'); moneyEl.scrollTop = 0; }
 
@@ -159,7 +160,7 @@ function columns(ms, draw, hi, lo) {
     const x = bw * i + bw * 0.19, w = bw * 0.62;
     return `<g data-id="${m.id}" role="button" tabindex="0" aria-label="${m.long}" class="${m.id === mSel ? 'on' : ''}"><rect x="${bw * i}" y="0" width="${bw}" height="${H}" fill="transparent"/>${draw(m, x, w, y)}<text x="${bw * (i + 0.5)}" y="${H - 4}">${m.short[0]}</text></g>`;
   }).join('') + '</svg>' });
-  const pick = e => { const g = e.target.closest('g'); if (!g) return; haptic(); mSel = g.dataset.id; mTab = 'month'; slice = null; renderMoney(); moneyEl.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const pick = e => { const g = e.target.closest('g'); if (!g) return; haptic(); mSel = g.dataset.id; slice = null; renderMoney(); moneyEl.scrollTo({ top: 0, behavior: 'smooth' }); };
   box.addEventListener('click', pick);
   box.addEventListener('keydown', e => { if (e.key === 'Enter') pick(e); });
   return box;
@@ -167,44 +168,52 @@ function columns(ms, draw, hi, lo) {
 const bar = (x, w, a, b, fill) => `<rect x="${x}" y="${Math.min(a, b)}" width="${w}" height="${Math.max(1, Math.abs(b - a))}" rx="3" fill="var(${fill})"/>`;
 const mark = (x, w, y) => `<path d="M${x - 1} ${y}h${w + 2}" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>`;
 
+function stepper(ms, i) {
+  const go = by => { haptic(); mSel = ms[i + by].id; slice = null; renderMoney(); };
+  return el('div', { class: 'stepper' },
+    el('button', { class: 'round', 'aria-label': 'Previous month', disabled: !i, html: ICON.left, onclick: () => go(-1) }),
+    el('b', null, ms[i].long, el('small', null, `${E.fmtDay(ms[i].start)} – ${ms[i].partial ? 'payday' : E.fmtDay(ms[i].end)}`)),
+    el('button', { class: 'round', 'aria-label': 'Next month', disabled: i === ms.length - 1, html: ICON.right, onclick: () => go(1) }));
+}
 function drawMonth(ms) {
   const i = ms.findIndex(m => m.id === mSel), m = ms[i], p = plan(ms, i), base = ms.slice(Math.max(0, i - 6), i);
-  const go = by => { haptic(); mSel = ms[i + by].id; slice = null; renderMoney(); };
   const show = ms.slice(-12), hi = Math.max(...show.map(x => Math.max(x.income, x.spent)));
   const age = E.span(M.model.last, dayKey(today()));
-  const n = toSort().length;
+  const n = toSort().length, old = age >= STALE || m.pending, paid = m.partial && !m.pending && p.days <= 5;
   return [
-    el('div', { class: 'stepper' },
-      el('button', { class: 'round', 'aria-label': 'Previous month', disabled: !i, html: ICON.left, onclick: () => go(-1) }),
-      el('b', null, m.long),
-      el('button', { class: 'round', 'aria-label': 'Next month', disabled: i === ms.length - 1, html: ICON.right, onclick: () => go(1) })),
+    stepper(ms, i),
     el('div', { class: 'card' }, donut(m, p),
       slice === 'Bills due' ? el('div', { class: 'inside' }, p.due.map(x => el('div', { class: 'pay' }, el('span', null, x.m), el('b', null, eur(x.v)))))
         : el('div', { class: 'stats' }, [['Earned', m.income], ['Spent', m.spent], ['Kept', m.kept]].map(([a, b]) => el('div', null, el('span', null, a), el('b', { class: b < 0 ? 'neg' : '' }, eur(b)))))),
-    (age >= STALE || n > 0) && el('div', { class: 'nudges' },
-      age >= STALE && el('button', { class: 'pill', onclick: () => csvInput.click() }, `Add CSV · ${age} days old`),
+    (old || paid || n > 0) && el('div', { class: 'nudges' },
+      paid && el('button', { class: 'pill', onclick: openPaid }, 'Got paid?'),
+      old && el('button', { class: 'pill', onclick: () => csvInput.click() }, age >= STALE ? `Add CSV · ${age} days old` : 'Add CSV'),
       n > 0 && el('button', { class: 'pill', onclick: openSort }, 'To sort', el('b', null, n))),
-    el('div', { class: 'card' }, whereItWent(m, base)),
+    m.spent !== 0 && el('div', { class: 'card' }, whereItWent(m, base)),
     el('div', { class: 'card' }, columns(show, (x, X0, w, y) => bar(X0, w, y(0), y(x.needs), '--needs') + bar(X0, w, y(x.needs) - 1.5, y(x.spent), '--wants') + mark(X0, w, y(x.income)), hi, 0),
       el('p', { class: 'legend' }, el('i', { style: 'background:var(--needs)' }), 'Needs', el('i', { style: 'background:var(--wants)' }), 'Wants', el('i', { class: 'dash' }), 'Earned')),
   ];
 }
 
 /* ---------- Savings ---------- */
+const twoCol = xs => el('div', { class: 'stats two' }, xs.map(([a, b]) => el('div', null, el('span', null, a), el('b', { class: b < 0 ? 'neg' : '' }, eur(b)))));
 function drawSavings(ms) {
-  const full = ms.filter(m => !m.partial).slice(-6), show = ms.slice(-12);
-  const kept = full.reduce((s, m) => s + m.kept, 0), earned = full.reduce((s, m) => s + m.income, 0) || 1, rate = kept / earned;
+  const i = ms.findIndex(m => m.id === mSel), m = ms[i], want = m.income * goal();
+  const show = ms.slice(-12), full = show.filter(m => !m.partial), total = full.reduce((s, m) => s + m.kept, 0);
   const pots = {};
   ms.forEach(m => Object.entries(m.pots).forEach(([k, v]) => (pots[k] = (pots[k] || 0) + v)));
   const list = Object.entries(pots).filter(x => Math.abs(x[1]) >= 1).sort((a, b) => b[1] - a[1]), max = Math.max(1, ...list.map(x => x[1]));
   const hi = Math.max(...show.map(m => Math.max(m.kept, m.income * goal()))), lo = Math.min(0, ...show.map(m => m.kept));
   return [
-    el('div', { class: 'card big' }, el('strong', { class: rate < 0 ? 'neg' : '' }, pct(rate)), el('span', null, `kept · last ${full.length} months`),
-      el('div', { class: 'bar thick' }, el('i', { style: `width:${Math.max(0, Math.min(100, rate / goal() * 80))}%;background:var(--kept)` }), el('u', { style: 'left:80%' })),
-      el('small', null, `${eur(kept / (full.length || 1))} a month · goal ${pct(goal())}`)),
+    stepper(ms, i),
+    el('div', { class: 'card' }, el('div', { class: 'big' }, el('strong', { class: m.kept < 0 ? 'neg' : '' }, eur(m.kept)), el('span', null, m.partial ? 'kept so far' : 'kept'),
+      el('div', { class: 'bar thick' }, el('i', { style: `width:${Math.max(0, Math.min(100, m.kept / (want || 1) * 80))}%;background:var(--kept)` }), el('u', { style: 'left:80%' })),
+      el('small', null, `${pct(m.kept / (m.income || 1))} · goal ${eur(want)}`)),
+      twoCol([['Moved to savings', m.moved], ['Not moved', Math.round(m.kept) - Math.round(m.moved)]])),
     el('div', { class: 'card' }, columns(show, (m, x, w, y) => bar(x, w, y(0), y(m.kept), m.kept < 0 ? '--bad' : '--kept') + mark(x, w, y(m.income * goal())), hi, lo),
       el('p', { class: 'legend' }, el('i', { style: 'background:var(--kept)' }), 'Kept', el('i', { class: 'dash' }), 'Goal')),
-    list.length > 0 && el('div', { class: 'card' }, el('h2', null, 'Moved to savings'), list.map(([k, v]) => el('div', { class: 'cat' }, el('span', { class: 'cat-top' }, el('span', null, k), el('b', null, eur(v))), el('span', { class: 'bar' }, el('i', { style: `width:${Math.max(0, v / max * 100)}%;background:var(--kept)` }))))),
+    full.length > 0 && el('div', { class: 'card' }, twoCol([['Average month', total / full.length], [`Last ${full.length} months`, total]])),
+    list.length > 0 && el('div', { class: 'card' }, el('h2', null, `Moved since ${ms[0].short} ${ms[0].id.slice(0, 4)}`), list.map(([k, v]) => el('div', { class: 'cat' }, el('span', { class: 'cat-top' }, el('span', null, k), el('b', null, eur(v))), el('span', { class: 'bar' }, el('i', { style: `width:${Math.max(0, v / max * 100)}%;background:var(--kept)` }))))),
   ];
 }
 
@@ -245,6 +254,42 @@ function openSort() {
     ];
   });
 }
+// Every shop and person, latest first, with its category.
+let look = '';
+function openPlaces() {
+  const list = el('div', { class: 'card rows' });
+  const fill = () => {
+    const by = new Map();
+    for (const t of M.model.tx) if (t.c !== 'Salary') { const p = by.get(t.m) || { m: t.m, n: 0 }; p.n++; p.t = t; by.delete(t.m); by.set(t.m, p); }
+    const q = look.trim().toLowerCase(), hits = [...by.values()].reverse().filter(p => (p.m + ' ' + catLabel(p.t.c)).toLowerCase().includes(q));
+    list.replaceChildren(...hits.slice(0, 40).map(p => el('button', { class: 'line', onclick: () => openPlace(p) }, el('span', null, p.m), el('span', { class: 'mut' }, el('i', { class: 'spot', style: 'background:' + colour(p.t.c) }), catLabel(p.t.c)))));
+    list.hidden = !hits.length;
+  };
+  openSheet('Shops', () => { fill(); return [el('input', { class: 'field', type: 'search', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off', value: look, oninput: e => { look = e.target.value; fill(); } }), list]; });
+}
+function openPlace(p) {
+  openSheet(p.m, () => [
+    el('p', { class: 'hint' }, `${p.n} payment${p.n > 1 ? 's' : ''}, last ${E.fmtDay(p.t.d)}`),
+    catChips(p.t.c, c => { tag(p.t, c, true); openPlaces(); }),
+  ]);
+}
+// The bank file comes later; this closes the month on the day the money came in.
+function openPaid() {
+  const now = dayKey(today()), sal = M.model.tx.filter(t => t.c === 'Salary' && !t.pending).at(-1), was = M.ov.paid && M.ov.paid.d > sal.d ? M.ov.paid : null;
+  const due = E.payday(M.model.months.at(-1), {}), first = E.addDays(sal.d, 8);
+  const day = el('input', { type: 'date', min: first, max: now, value: was ? was.d : due < now ? due : now });
+  const sum = el('input', { type: 'number', inputmode: 'decimal', min: 1, step: 'any', value: was ? was.a : sal.a });
+  openSheet('Got paid', () => [
+    el('div', { class: 'card rows' }, el('label', { class: 'line' }, 'Day', day), el('label', { class: 'line' }, 'Amount', sum)),
+    el('button', { class: 'btn pri wide', onclick: () => {
+      if (!(day.value >= first && day.value <= now)) { toast('Check the day'); return; }
+      if (!(+sum.value > 0)) { toast('Check the amount'); return; }
+      const o = { ...M.ov, paid: { d: day.value, a: Math.round(+sum.value * 100) / 100 } };
+      delete o.payday; // it was for the month that just ended
+      closeSheet(); mSel = null; slice = null; saveOv(o, 'New month');
+    } }, 'Start new month'),
+  ]);
+}
 function openMoneySettings() {
   openSheet('Money', () => {
     const last = M.model.months.at(-1), step = by => { const o = { ...M.ov, goal: Math.min(0.5, Math.max(0.05, Math.round(goal() * 100 + by) / 100)) }; saveOv(o); sheetRefresh(); };
@@ -252,6 +297,8 @@ function openMoneySettings() {
       el('button', { class: 'btn pri wide', onclick: () => csvInput.click() }, 'Add N26 CSV'),
       el('p', { class: 'hint' }, `Up to ${E.fmtDay(M.model.last)}`),
       el('div', { class: 'card rows' },
+        el('button', { class: 'line', onclick: () => { look = ''; openPlaces(); } }, 'Shops and categories', el('span', { class: 'mut', html: ICON.right })),
+        last && el('button', { class: 'line', onclick: openPaid }, 'Got paid', el('span', { class: 'mut' }, E.fmtDay(last.start))),
         el('div', { class: 'line' }, 'Savings goal', el('div', { class: 'num' }, el('button', { 'aria-label': 'Lower', onclick: () => step(-5) }, '−'), el('b', null, pct(goal())), el('button', { 'aria-label': 'Higher', onclick: () => step(5) }, '+'))),
         last && el('label', { class: 'line' }, 'Next payday', el('input', { type: 'date', value: E.payday(last, M.ov), onchange: e => { const o = { ...M.ov }; if (e.target.value) o.payday = e.target.value; else delete o.payday; saveOv(o); sheetRefresh(); } }))),
       el('h2', { class: 'label' }, 'Need or want'),

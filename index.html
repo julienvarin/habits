@@ -57,6 +57,7 @@
     </nav>
   </div>
 
+  <section id="player" aria-label="Record of the day" hidden></section>
   <div id="dim"></div>
   <section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <header id="sheet-head">
@@ -90,7 +91,7 @@
       function start() {
         document.getElementById('gate').style.display = 'none';
         document.getElementById('app').style.display = '';
-        load(['core.js', 'habits.js', 'extras.js', 'today.js', 'lists.js', 'money-engine.js', 'money.js', 'app.js']);
+        load(['core.js', 'habits.js', 'extras.js', 'player.js', 'today.js', 'lists.js', 'money-engine.js', 'money.js', 'app.js']);
         if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function() {});
       }
 

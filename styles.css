@@ -167,9 +167,31 @@ main, #view-today { position: absolute; inset: 0; overflow: hidden; overflow: cl
 
 .events div { display: flex; gap: 12px; padding: 5px 4px; }
 .events b { min-width: 46px; font-weight: 600; color: var(--mut); }
-.record { display: flex; align-items: center; gap: 14px; padding: 10px; color: inherit; text-decoration: none; }
+.record { display: flex; align-items: center; gap: 14px; padding: 10px; width: 100%; text-align: left; }
 .record img { width: 64px; height: 64px; border-radius: 18px; object-fit: cover; background: var(--fill); }
 .record span { flex: 1; color: var(--mut); font-size: 15px; } .record b { display: block; color: var(--ink); font-size: 17px; }
+.record em { font-style: normal; color: var(--ink); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.record > .i { flex: none; width: 44px; height: 44px; padding: 13px 12px 13px 14px; border-radius: 50%; background: var(--ink); color: var(--on); fill: currentColor; }
+
+/* The record, playing. One element in two shapes, so the music never restarts. */
+#player { position: fixed; z-index: 15; left: 0; right: 0; bottom: 0; max-width: 620px; margin: 0 auto; background: var(--bg); box-shadow: var(--lift); }
+#player.full { top: 0; overflow-y: auto; overscroll-behavior: contain; padding: calc(var(--top) + 8px) 16px calc(var(--bottom) + 24px); }
+#player .bar-text { flex: 1; } #player .bar-text b, #player .bar-text small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#player .bar-text small { color: var(--mut); font-size: 13.5px; }
+#player .screen { background: #000; overflow: hidden; } #player iframe { display: block; width: 100%; height: 100%; border: 0; }
+#player.full .screen { aspect-ratio: 16 / 9; border-radius: 28px; margin: 12px 0 14px; }
+#player.full .strip { display: flex; justify-content: space-between; } #player.full .bar-text, #player.full .toggle { display: none; }
+#player.mini { left: 16px; right: 16px; bottom: calc(var(--bottom) + 84px); max-width: 588px; display: flex; align-items: center; gap: 10px; height: 64px; padding: 6px; border-radius: 26px; background: var(--card); box-shadow: var(--lift), 0 0 0 1px var(--line); }
+#player.mini .screen { flex: none; width: 74px; height: 52px; border-radius: 20px; pointer-events: none; } #player.mini .more { display: none; }
+#player.mini .strip { order: 1; flex: 1; display: flex; align-items: center; gap: 6px; } #player.mini .bar-text { text-align: left; } #player.mini .round { width: 44px; height: 44px; background: none; box-shadow: none; }
+#player.mini .down { display: none; }
+#player .title { padding: 0 4px 14px; } #player .title h2 { font-size: 24px; line-height: 1.15; } #player .title p { color: var(--mut); font-weight: 600; }
+#player .note { white-space: pre-line; overflow-wrap: anywhere; font-size: 17px; }
+.song { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 6px 8px; border-radius: 18px; text-align: left; font-weight: 500; }
+.song small { flex: none; min-width: 28px; color: var(--mut); font-size: 13.5px; font-weight: 600; } .song span { overflow-wrap: anywhere; } .song[aria-current] { background: var(--fill); font-weight: 700; } .song:disabled { opacity: .45; }
+.out { display: grid; place-items: center; color: inherit; text-decoration: none; }
+.has-player .scroll, .has-player .inner { padding-bottom: calc(var(--bottom) + 196px); }
+.has-player #toast { bottom: calc(var(--bottom) + 160px); }
 
 /* ---------- Lists ---------- */
 .pills { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px 14px; padding: 2px 16px 12px; }
@@ -195,6 +217,10 @@ main, #view-today { position: absolute; inset: 0; overflow: hidden; overflow: cl
 .seg button { flex: 1; min-height: 40px; padding: 0 14px; border-radius: 999px; font-size: 15px; font-weight: 600; color: var(--mut); white-space: nowrap; }
 .seg button[aria-pressed=true] { background: var(--thumb); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
 .stepper { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 18px; }
+button.line { width: 100%; text-align: left; } .line > .mut { display: flex; align-items: center; gap: 8px; text-align: right; }
+.spot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.stepper b { text-align: center; } .stepper small { display: block; color: var(--mut); font-size: 13.5px; font-weight: 500; }
+.stats.two { grid-template-columns: 1fr 1fr; }
 .donut { position: relative; max-width: 290px; margin: 0 auto; }
 .donut path { fill: none; stroke-width: 26; cursor: pointer; outline: 0; transition: stroke-width .3s var(--pop), opacity .2s; }
 .donut path.on { stroke-width: 32; } .donut path.off { opacity: .3; }
