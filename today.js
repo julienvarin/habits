@@ -38,6 +38,8 @@ function progress(k) {
   const all = list.length + hs.length;
   return all ? (list.filter(t => t.done).length + hs.filter(h => ticked(h, k)).length) / all : 0;
 }
+// Full rows where possible: 9 habits make 3×3, 8 make 4×2.
+const tileCols = n => n <= 9 && n % 3 === 0 ? 3 : n % 4 === 0 ? 4 : 5;
 function tileHTML(h, k) {
   const on = ticked(h, k);
   const n = weekly(h) ? weekCount(h, mondayOf(fromKey(k))) : 0;
@@ -85,7 +87,7 @@ function renderPane(pane, d) {
     `<header class="head"><div><p>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}${isToday && X.weather ? ` · ${esc(X.weather)}` : ''}</p><h1>${title}</h1></div>${RING}</header>` +
     (isToday ? `<div class="glance">${glanceHTML()}</div>` : '') +
     (l ? leftoversHTML(l) : '') +
-    (n <= 0 ? `<div class="tiles">${S.habits.map(h => tileHTML(h, k)).join('')}</div>` : '') +
+    (n <= 0 ? `<div class="tiles" style="--cols:${tileCols(S.habits.length)}">${S.habits.map(h => tileHTML(h, k)).join('')}</div>` : '') +
     `<ul class="tasks">${tasksOf(k).map(taskHTML).join('')}</ul>` +
     `<label class="add"><span class="plus">${ICON.plus}</span><input placeholder="Add" aria-label="Add a task" autocomplete="off" autocapitalize="sentences" enterkeyhint="enter"></label>` +
     (isToday && X.events.length ? `<div class="card events">${X.events.map(e => `<div><b>${e.time || '•'}</b><span>${esc(e.title)}</span></div>`).join('')}</div>` : '') +

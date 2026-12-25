@@ -238,6 +238,17 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await none.ctx.close();
   });
 
+  // --- Nine habits: three by three
+  groups.push(async () => {
+    const nine = [...fake.habits, { ...fake.habits[0], id: '00000000-0000-4000-8000-000000000009', name: 'Stretch', sort_order: 9 }];
+    for (const [name, o] of [['nine', {}], ['nine-small', { width: 320, height: 568, prefs: { size: 3 } }]]) {
+      const a = await open({ ...o, data: { habits: nine } });
+      const r = await a.pane.locator('.tile-img').evaluateAll(l => l.map(n => { const b = n.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.abs(b.width - b.height) < 1]; }));
+      check(`Nine habits are 3 by 3 and square: ${name}`, r.length === 9 && new Set(r.map(x => x[0])).size === 3 && new Set(r.map(x => x[1])).size === 3 && r.every(x => x[2]), r);
+      await shot(a.page, name); await a.ctx.close();
+    }
+  });
+
   // --- After midnight it is still the evening before, until 4:00
   groups.push(async () => {
     const a = await open({ now: '2026-12-25T00:12:00+01:00' });
