@@ -9,7 +9,7 @@ self.addEventListener('fetch', e => {
   e.respondWith((async () => {
     const cache = await caches.open(SHELL);
     try {
-      const res = await fetch(r);
+      const res = await fetch(r, { cache: 'no-cache' }); // ask the server, or a new version hides for 10 minutes
       if (res.ok) e.waitUntil(cache.put(r, res.clone()));
       return res;
     } catch (err) {

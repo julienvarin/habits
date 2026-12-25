@@ -40,7 +40,8 @@ const ICON = {
 const pad = n => String(n).padStart(2, '0');
 const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fromKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
-const today = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+// The day ends when you go to bed, not at midnight: before 4:00 it is still yesterday.
+const today = () => { const d = new Date(); d.setHours(d.getHours() - 4); d.setHours(0, 0, 0, 0); return d; };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const diffDays = (a, b) => Math.round((a - b) / 864e5);
 const mondayOf = d => addDays(d, -((d.getDay() + 6) % 7));

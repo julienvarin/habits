@@ -78,11 +78,21 @@ const cached = store.get(CACHE, null);
 if (cached) setState(cached);
 setMoney(store.get(MONEY, []));
 show('today');
+// The phone can keep the app open for days: when a newer one is online, load it.
+async function update() {
+  try {
+    const r = await fetch('index.html', { method: 'HEAD', cache: 'no-store' }), at = r.ok && r.headers.get('Last-Modified');
+    if (!at || Date.parse(at) <= Date.parse(document.lastModified) || sessionStorage.getItem('home.version') === at) return;
+    if (typing() || P.rec || document.body.classList.contains('sheet-open') || $('.menu-layer')) return; // next time
+    sessionStorage.setItem('home.version', at); // once per version, whatever happens
+    location.reload();
+  } catch { /* offline */ }
+}
 let shownDay = dayKey(today()), lastPull = 0;
 function wake() {
   // A new day since last time: come back to it.
   if (shownDay !== dayKey(today())) { shownDay = dayKey(today()); current = today(); refresh(); }
-  if (Date.now() - lastPull > 20e3) { lastPull = Date.now(); pull(); loadMoney(); loadExtras(); } else flush();
+  if (Date.now() - lastPull > 20e3) { lastPull = Date.now(); update(); pull(); loadMoney(); loadExtras(); } else flush();
 }
 wake();
 readReminder().catch(() => {});

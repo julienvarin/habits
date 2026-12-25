@@ -33,6 +33,8 @@ const family = inWidget ? config.widgetFamily : (params.size || "large");
 
 // ---- Dates (local time, like app.js) ----
 const pad = n => String(n).padStart(2, "0");
+// Like the app: before 4:00 it is still yesterday.
+function dayNow() { const d = new Date(); d.setHours(d.getHours() - 4); return d; }
 const fmtDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 function mondayOf(d) {
   const r = new Date(d);
@@ -208,7 +210,7 @@ async function rest(path, method, body, prefer, retried) {
 }
 
 async function fetchState() {
-  const monday = fmtDate(mondayOf(new Date()));
+  const monday = fmtDate(mondayOf(dayNow()));
   const [habits, entries] = await Promise.all([
     rest("/habits?select=id,name,color,icon,short_label,per_week&archived=eq.false&order=sort_order.asc,created_at.asc"),
     rest("/entries?select=habit_id,date&date=gte." + monday),
@@ -225,7 +227,7 @@ function readCache() {
 // Tick or untick a habit for today, and keep the cache in step so a widget
 // refresh that can't reach the network still shows the change.
 async function toggle(habitId) {
-  const today = fmtDate(new Date());
+  const today = fmtDate(dayNow());
   const q = "?habit_id=eq." + encodeURIComponent(habitId) + "&date=eq." + today;
   const existing = await rest("/entries" + q + "&select=habit_id");
   const nowOn = !(existing && existing.length);
@@ -240,7 +242,7 @@ const habitWord = h => (h.short_label || "").trim() || String(h.name || "").trim
 const habitIcon = h => h.icon || "⭐";
 
 function model(data) {
-  const today = fmtDate(new Date());
+  const today = fmtDate(dayNow());
   const done = new Set();
   const week = {};
   for (const e of data.entries) {
@@ -401,7 +403,7 @@ function buildWidget(m, opts) {
   w.url = runUrl("");
   w.setPadding(family === "medium" ? 12 : 14, family === "medium" ? 12 : 14, family === "medium" ? 12 : 14, family === "medium" ? 12 : 14);
   // Re-check every 15 minutes (iOS decides the exact time) and just after midnight.
-  const midnight = new Date(); midnight.setHours(24, 0, 30, 0);
+  const midnight = dayNow(); midnight.setHours(24 + 4, 0, 30, 0); // the next 4:00
   w.refreshAfterDate = new Date(Math.min(Date.now() + 15 * 60 * 1000, +midnight));
 
   if (opts.signedOut) { message(w, "Habits", "Tap to sign in."); return w; }

@@ -12,7 +12,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const server = http.createServer((q, s) => {
   const f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
   if (!f.startsWith(ROOT + path.sep) || !fs.existsSync(f)) { s.writeHead(404); s.end(); return; }
-  s.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream' }); fs.createReadStream(f).pipe(s);
+  s.writeHead(200, { 'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream', 'Last-Modified': 'Thu, 24 Dec 2026 08:00:00 GMT' }); fs.createReadStream(f).pipe(s);
 });
 
 let failed = 0, ran = 0;
@@ -118,6 +118,9 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await pane.locator('.tile').nth(3).tap();
     await page.waitForTimeout(400);
     check('Tapping again removes the tick', wrote(a, 'entries', w => w.method === 'DELETE'));
+
+    const box = await pane.locator('.tile-img').evaluateAll(l => l.map(n => { const r = n.getBoundingClientRect(), i = n.firstChild; return Math.abs(r.width - r.height) < 1 && getComputedStyle(n).paddingTop === '0px' && getComputedStyle(i).position === 'absolute'; }));
+    check('Habit tiles are square, whatever is inside', box.length === 8 && box.every(Boolean), box);
 
     const add = pane.locator('.add input');
     await add.fill('<b>odd & "quoted"</b>'); await add.press('Enter');
@@ -230,6 +233,37 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await none.pane.locator('.record').tap(); await none.page.waitForTimeout(300);
     check('A record with nothing to play still opens', /Example Record/.test(await none.page.locator('#player').innerText()) && !none.errors.length && none.page.frames().length === 1, none.errors);
     await none.ctx.close();
+  });
+
+  // --- After midnight it is still the evening before, until 4:00
+  groups.push(async () => {
+    const a = await open({ now: '2026-12-25T00:12:00+01:00' });
+    check('After midnight, Today is still the 24th', /24 Dec/.test(await a.pane.locator('.head').innerText()) && await a.pane.locator('[data-go=events]').count() === 0, await a.pane.locator('.head').innerText());
+    await a.pane.locator('.tile').first().tap(); await a.page.waitForTimeout(400);
+    check('and a tick counts for the 24th', wrote(a, 'entries', w => w.body?.date === fake.day(0)));
+    await a.ctx.close();
+    const m = await open({ now: '2026-12-25T04:00:00+01:00' });
+    check('At 4:00 the new day starts', /25 Dec/.test(await m.pane.locator('.head').innerText()));
+    await m.ctx.close();
+  });
+
+  // --- A new version, and what an old one left behind
+  groups.push(async () => {
+    const a = await open(), { page } = a;
+    await page.evaluate(() => { const x = JSON.parse(localStorage.getItem('home.extras.v1')); delete x.record.tracks; delete x.record.notes; localStorage.setItem('home.extras.v1', JSON.stringify(x)); });
+    await page.reload(); await page.waitForTimeout(900);
+    check('A record saved by an old version is loaded again at once', /B1 is the one/.test(await a.pane.locator('.record').innerText()));
+    let heads = 0;
+    await page.route(u => u.pathname === '/index.html', r => { if (r.request().method() !== 'HEAD') return r.continue(); heads++; return r.fulfill({ headers: { 'Last-Modified': 'Thu, 24 Dec 2026 09:30:00 GMT' }, body: '' }); });
+    const wake = async () => { await page.clock.fastForward(21000); await page.evaluate(() => dispatchEvent(new Event('online'))); await page.waitForTimeout(900); };
+    await page.evaluate(() => { window.mark = 1; });
+    await page.locator('#btn-settings').tap(); await page.waitForTimeout(300); await wake();
+    check('A new version waits while something is open', heads > 0 && await page.evaluate(() => window.mark) === 1);
+    await page.locator('#sheet-close').tap(); await wake();
+    check('then loads by itself', await page.evaluate(() => window.mark) === undefined);
+    await page.evaluate(() => { window.mark = 1; }); await wake();
+    check('and only once', await page.evaluate(() => window.mark) === 1 && !a.errors.length, a.errors);
+    await a.ctx.close();
   });
 
   // --- Money: payday, savings, categories
