@@ -42,6 +42,12 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     simple: { cats: { 'Eat out': { b: 'wants' }, Other: { b: 'wants' }, Fun: { b: 'wants' } }, into: { Coffee: 'Eat out', Bars: 'Eat out', Cash: 'Other', 'Friends & family': 'Other' } } });
   const few = E.build([t('2026-11-26', 'Boss', 100), t('2026-11-27', 'Cafe', -3), t('2026-11-28', 'Pub', -7), t('2026-11-29', 'Atm', -20), t('2026-11-30', 'Someone', 5), t('2026-12-01', 'Fair', -9)], { merchant: { Pub: 'Bars', Fair: 'Fun' } }).months[0];
   check('A shorter list takes in every payment, also ones tagged with an old name', few.cats['Eat out'] === 10 && few.cats.Other === 15 && few.cats.Fun === 9 && few.spent === 34, few.cats);
+  E.configure({ payday: 26, cats: { Food: { b: 'wants' }, Lunch: { b: 'needs' } }, groups: {}, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Lunch', p: 'Diner', wd: 1, min: 7, max: 13 }, { c: 'Food', p: 'Diner' }],
+    simple: { cats: { Food: { b: 'wants' }, Lunch: { b: 'needs' } }, into: {}, claim: { Lunch: 7.5 } } });
+  const lun = E.build([t('2026-11-26', 'Boss', 100), t('2026-11-27', 'Diner', -12), t('2026-11-27', 'Diner', -8), t('2026-11-28', 'Diner', -12), t('2026-11-30', 'Diner', -7), t('2026-12-01', 'Diner', -20), t('2026-12-02', 'Diner', -6)], {}).months[0];
+  const cl = E.claimable(lun.rows.filter(x => x.c === 'Lunch'), 7.5);
+  check('Lunch is weekdays and the usual amount only', lun.cats.Lunch === 27 && lun.cats.Food === 38, lun.cats);
+  check('What work pays back counts once a day, up to the limit', cl.days === 2 && cl.sum === 14.5, cl);
   E.configure({ payday: 26, cats: { Flat: { b: 'needs' }, Food: { b: 'needs' } }, groups: {}, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Flat', p: 'Tenant|Landlord' }, { c: 'Food', p: 'Shop' }],
     simple: { cats: { Food: { b: 'needs' } }, into: { Flat: 'Sublet' }, side: ['Sublet'] } });
   const pass = E.build([t('2026-11-26', 'Boss', 100), t('2026-11-27', 'Tenant', 90), t('2026-11-28', 'Landlord', -95), t('2026-11-29', 'Shop', -10)], {}).months[0];
@@ -339,6 +345,15 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await line.tap(); await sub.page.waitForTimeout(200); await line.scrollIntoViewIfNeeded(); await shot(sub.page, 'sublet');
     check('and opens its payments, without errors', /Tenant/.test(await sub.page.locator('#view-money .inside').innerText()) && !sub.errors.length, sub.errors);
     await sub.ctx.close();
+    // Lunch that work pays back
+    const cfg2 = structuredClone(fake.money[0]); cfg2.value.simple = { cats: { ...cfg2.value.cats, Lunch: { b: 'needs' } }, into: {}, claim: { Lunch: 7.5 } };
+    cfg2.value.rules.unshift({ c: 'Lunch', p: 'Diner', wd: 1, min: 7, max: 13 });
+    const lu = await open({ data: { money: [cfg2, ...fake.money.slice(1), { key: 'rows-2026-13', value: [['2026-12-10', 'Diner', -12, 'Presentment', '', 'EUR', '']] }] } });
+    await lu.page.locator('#tabs [data-v=money]').tap(); await lu.page.waitForTimeout(300);
+    const ll = lu.page.locator('#view-money .cat', { hasText: 'Lunch' });
+    await ll.tap(); await lu.page.waitForTimeout(200); await ll.scrollIntoViewIfNeeded(); await shot(lu.page, 'lunch');
+    check('Lunch says what you can claim', /1 day · claim up to €7\.50/.test(await lu.page.locator('#view-money .claim').innerText()) && !lu.errors.length, lu.errors);
+    await lu.ctx.close();
     // One shop, several kinds of purchase
     const mixed = await open({ data: { money: [...fake.money.slice(0, -1), { key: 'rows-2026-12', value: [['2026-12-05', 'Bar Shop', -48], ['2026-12-12', 'Bar Shop', -9], ['2026-12-19', 'Bar Shop', -12]].map(([d, p, v]) => [d, p, v, 'Presentment', '', 'EUR', '']) }] } });
     const mB = mixed.page.locator('#sheet-body'), last = () => mixed.writes.filter(w => w.body.key === 'overrides').at(-1)?.body.value;

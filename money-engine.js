@@ -20,7 +20,8 @@
   };
 
   // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday,
-  //        simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'] } }
+  //        simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'], claim: { Lunch: 7.5 } } }
+  // A rule can also ask for weekdays only (`wd`) and an amount spent (`min`, `max`).
   // `simple` is a shorter list on top: the rules keep their fine names, people see the short ones.
   // `side` is money that only passes through: neither earned nor spent, just a balance.
   function configure(cfg) {
@@ -28,10 +29,11 @@
     BASE = cfg.simple ? cfg.simple.cats : cfg.cats;
     INTO = cfg.simple ? cfg.simple.into : {};
     api.SIDE = (cfg.simple && cfg.simple.side) || [];
+    api.CLAIM = (cfg.simple && cfg.simple.claim) || {};
     CATS = {};
     for (const k in BASE) CATS[k] = { ...BASE[k] };
     api.GROUPS = cfg.simple ? Object.fromEntries(Object.keys(BASE).map(k => [k, [k]])) : cfg.groups;
-    RULES = cfg.rules.map(r => ({ c: r.c, p: re(r.p), r: re(r.r), x: r.x ? EXTRA[r.x] : null, weak: !!r.weak }));
+    RULES = cfg.rules.map(r => ({ c: r.c, p: re(r.p), r: re(r.r), x: r.x ? EXTRA[r.x] : null, weak: !!r.weak, wd: r.wd, min: r.min, max: r.max }));
     cfg._names = (cfg.names || []).map(([p, n]) => [re(p), n]);
     cfg._pots = (cfg.pots || []).map(p => ({ p: re(p.p), r: re(p.r), bank: p.bank, pot: p.pot }));
     cfg._closed = new Set(cfg.potClosed || []);
@@ -41,6 +43,14 @@
   const txKey = t => t.d + '|' + t.p + '|' + t.a;
 
   // Order: single-payment tags, your rules, your merchant tags, one-offs, built-in rules, tags given to a guess.
+  const weekday = d => new Date(d + 'T12:00:00Z').getUTCDay() % 6 !== 0;
+  // What work pays back, once a day and up to a limit.
+  function claimable(rows, cap) {
+    const days = {};
+    rows.forEach(t => { days[t.d] = (days[t.d] || 0) - t.a; });
+    const l = Object.values(days).filter(v => v > 0);
+    return { days: l.length, sum: l.reduce((s, v) => s + Math.min(v, cap), 0) };
+  }
   function classify(t, o) {
     const hit = sort(t, o);
     return { ...hit, fine: hit.c, c: INTO[hit.c] || hit.c };
@@ -56,7 +66,7 @@
     }
     if (o.merchant && o.merchant[name]) return { c: o.merchant[name], by: 'you' };
     if (CFG.fix && CFG.fix[k]) return { c: CFG.fix[k], by: 'one-off' };
-    const r = RULES.find(r => (!r.p || r.p.test(t.p)) && (!r.r || r.r.test(t.r || '')) && (!r.x || r.x(t)));
+    const r = RULES.find(r => (!r.p || r.p.test(t.p)) && (!r.r || r.r.test(t.r || '')) && (!r.x || r.x(t)) && (!r.wd || weekday(t.d)) && (r.min == null || -t.a >= r.min) && (r.max == null || -t.a <= r.max));
     const hit = r ? { c: r.c, by: 'rule', weak: r.weak } : { c: t.a > 0 ? 'Friends & family' : 'Other', by: 'rule', weak: true };
     if (hit.weak && o.soft && o.soft[name]) return { c: o.soft[name], by: 'you' };
     return hit;
@@ -245,6 +255,6 @@
   const pack = t => [t.d, t.p, t.a, t.type, t.r, t.cur, t.iban || ''];
   const unpack = ([d, p, a, type, r, cur, iban]) => ({ d, p, a, type, r, cur, iban: iban || '' });
 
-  const api = { CATS, SIDE: [], configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
+  const api = { CATS, SIDE: [], CLAIM: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoneyEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

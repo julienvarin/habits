@@ -127,6 +127,11 @@ function payList(rows, key) {
   const n = open.has(key + ':all') ? rows.length : 5;
   return [rows.slice(0, n).map(payRow), rows.length > n && el('button', { class: 'chip', onclick: () => { open.add(key + ':all'); renderMoney(); } }, `+ ${rows.length - n} more`)];
 }
+function claimLine(m, c) {
+  if (!E.CLAIM[c]) return null;
+  const k = E.claimable(m.rows.filter(t => t.c === c), E.CLAIM[c]);
+  return k.days > 0 && el('p', { class: 'mut claim' }, `${k.days} ${k.days === 1 ? 'day' : 'days'} · claim up to €${k.sum.toFixed(2)}`);
+}
 function whereItWent(m, base) {
   const only = { Needs: 'needs', Wants: 'wants' }[slice];
   const inGroups = new Set(Object.values(E.GROUPS).flat());
@@ -148,7 +153,7 @@ function whereItWent(m, base) {
     if (open.has(key)) {
       const live = cs.filter(c => Math.abs(sumOf(m, [c], only)) >= 1).sort((a, b) => m.cats[b] - m.cats[a]);
       const max = Math.max(1, ...live.map(c => m.cats[c]));
-      out.push(el('div', { class: 'inside' }, live.length === 1 ? pays(live, key) : live.map(c => [line(catLabel(c), [c], m.cats[c], max, 'c:' + c, true), open.has('c:' + c) && el('div', { class: 'inside' }, pays([c], 'c:' + c))])));
+      out.push(el('div', { class: 'inside' }, live.length === 1 ? [claimLine(m, live[0]), pays(live, key)] : live.map(c => [line(catLabel(c), [c], m.cats[c], max, 'c:' + c, true), open.has('c:' + c) && el('div', { class: 'inside' }, pays([c], 'c:' + c))])));
     }
     return out;
   });
