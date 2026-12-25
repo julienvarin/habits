@@ -38,6 +38,11 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   check('Got paid closes the month the day before', p.at(-2).end === '2026-12-21' && !p.at(-2).partial && p.at(-2).spent === 10 && p.at(-1).id === '2027-01' && p.at(-1).income === 120 && p.at(-1).spent === 5, p.slice(-2).map(m => [m.id, m.end, m.spent, m.income]));
   const real = E.build([...rows, t('2026-12-23', 'Boss', 111)], paid).months;
   check('The real salary replaces it', real.length === p.length && real.at(-1).income === 111 && !real.at(-1).pending && real.at(-1).start === '2026-12-23');
+  E.configure({ payday: 26, cats: { Coffee: { b: 'wants' }, Bars: { b: 'wants' }, Cash: { b: 'wants' } }, groups: { Old: ['Coffee'] }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Coffee', p: 'Cafe' }, { c: 'Bars', p: 'Pub' }, { c: 'Cash', p: 'Atm' }],
+    simple: { cats: { 'Eat out': { b: 'wants' }, Other: { b: 'wants' }, Fun: { b: 'wants' } }, into: { Coffee: 'Eat out', Bars: 'Eat out', Cash: 'Other', 'Friends & family': 'Other' } } });
+  const few = E.build([t('2026-11-26', 'Boss', 100), t('2026-11-27', 'Cafe', -3), t('2026-11-28', 'Pub', -7), t('2026-11-29', 'Atm', -20), t('2026-11-30', 'Someone', 5), t('2026-12-01', 'Fair', -9)], { merchant: { Pub: 'Bars', Fair: 'Fun' } }).months[0];
+  check('A shorter list takes in every payment, also ones tagged with an old name', few.cats['Eat out'] === 10 && few.cats.Other === 15 && few.cats.Fun === 9 && few.spent === 34, few.cats);
+  E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
   check('Changing a whole shop also changes its one-offs', ms({ merchant: { Shop: 'Shopping' } }).at(-1).cats.Shopping === 15);
 }
 
@@ -331,7 +336,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await mB.locator('.pick').nth(0).tap(); await mB.locator('.pick').nth(1).tap();
     await shot(mixed.page, 'shop-mixed');
     await pick('Eating out');
-    check('Only the picked payments change', Object.keys(last().txn).length === 2 && !last().merchant && /Not sorted/.test(await mB.locator('.pick').nth(2).innerText()), last());
+    check('Only the picked payments change', Object.keys(last().txn).length === 2 && !last().merchant && /Other/.test(await mB.locator('.pick').nth(2).innerText()), last());
     await pick('Groceries');
     check('The usual category leaves those alone', /Eating out/.test(await mB.locator('.pick').nth(0).innerText()) && /Groceries/.test(await mB.locator('.pick').nth(2).innerText()) && await mB.locator('.chip[aria-pressed=true]').innerText() === 'Groceries');
     await shot(mixed.page, 'shop-mixed-done');

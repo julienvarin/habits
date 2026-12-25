@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
 
-  let CFG = null, CATS = {}, RULES = [];
+  let CFG = null, BASE = {}, CATS = {}, RULES = [], INTO = {};
   const re = s => (s ? new RegExp(s, 'i') : null);
 
   // Named extra checks a rule can ask for.
@@ -19,11 +19,16 @@
     foreign: t => !!t.cur && t.cur !== 'EUR',
   };
 
-  // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday }
+  // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday,
+  //        simple: { cats, into: { 'Coffee': 'Eat out' } } }
+  // `simple` is a shorter list on top: the rules keep their fine names, people see the short ones.
   function configure(cfg) {
     CFG = cfg;
+    BASE = cfg.simple ? cfg.simple.cats : cfg.cats;
+    INTO = cfg.simple ? cfg.simple.into : {};
     CATS = {};
-    for (const k in cfg.cats) CATS[k] = { ...cfg.cats[k] };
+    for (const k in BASE) CATS[k] = { ...BASE[k] };
+    api.GROUPS = cfg.simple ? Object.fromEntries(Object.keys(BASE).map(k => [k, [k]])) : cfg.groups;
     RULES = cfg.rules.map(r => ({ c: r.c, p: re(r.p), r: re(r.r), x: r.x ? EXTRA[r.x] : null, weak: !!r.weak }));
     cfg._names = (cfg.names || []).map(([p, n]) => [re(p), n]);
     cfg._pots = (cfg.pots || []).map(p => ({ p: re(p.p), r: re(p.r), bank: p.bank, pot: p.pot }));
@@ -35,6 +40,10 @@
 
   // Order: single-payment tags, your rules, your merchant tags, one-offs, built-in rules, tags given to a guess.
   function classify(t, o) {
+    const hit = sort(t, o);
+    return { ...hit, fine: hit.c, c: INTO[hit.c] || hit.c };
+  }
+  function sort(t, o) {
     const k = txKey(t), name = normName(t.p);
     if (o.txn && o.txn[k]) return { c: o.txn[k], by: 'you' };
     if (o.rules) {
@@ -147,7 +156,7 @@
 
   function build(rows, o) {
     const tx = rows.map(t => ({ ...t, ...classify(t, o), m: normName(t.p), k: txKey(t) }));
-    for (const k in CATS) CATS[k].b = (o.bucket && o.bucket[k]) || CFG.cats[k].b;
+    for (const k in CATS) CATS[k].b = (o.bucket && o.bucket[k]) || BASE[k].b;
     const last = tx.length ? tx[tx.length - 1].d : null;
     const sal = tx.filter(t => t.c === 'Salary');
     // "Got paid" before the bank file shows it: stands in until the real salary is there.
@@ -215,8 +224,8 @@
     const by = m => {
       const o = {};
       m.rows.forEach(t => {
-        if (t.a >= 0 || !CATS[t.c] || t.c === 'Cash') return;
-        const k = t.c === 'Subscriptions' ? t.m + '|' + Math.round(-t.a) : t.m;
+        if (t.a >= 0 || !CATS[t.c] || t.fine === 'Cash') return;
+        const k = t.fine === 'Subscriptions' ? t.m + '|' + Math.round(-t.a) : t.m;
         const g = (o[k] = o[k] || { n: 0, v: 0 });
         g.n++; g.v -= t.a;
       });

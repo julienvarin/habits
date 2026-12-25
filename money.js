@@ -14,7 +14,7 @@ const pct = x => Math.round(x * 100) + '%';
 const goal = () => M.ov.goal || 0.2;
 const colour = c => (E.CATS[c] ? `var(--${E.CATS[c].b})` : c === 'To savings' ? 'var(--kept)' : 'var(--mut)');
 const OUTSIDE = { 'To savings': 'My savings', 'Other income': 'Income', 'Left out': 'Ignore' };
-const catLabel = c => OUTSIDE[c] || (c === 'Other' ? 'Not sorted' : c);
+const catLabel = c => OUTSIDE[c] || c;
 
 /* ---------- Data ---------- */
 function setMoney(entries) {
@@ -129,9 +129,9 @@ function payList(rows, key) {
 }
 function whereItWent(m, base) {
   const only = { Needs: 'needs', Wants: 'wants' }[slice];
-  const inGroups = new Set(Object.values(M.cfg.groups).flat());
+  const inGroups = new Set(Object.values(E.GROUPS).flat());
   const extra = Object.keys(E.CATS).filter(c => !inGroups.has(c));
-  const gs = [...Object.entries(M.cfg.groups), ...(extra.length ? [['More', extra]] : [])]
+  const gs = [...Object.entries(E.GROUPS), ...(extra.length ? [['More', extra]] : [])]
     .map(([n, cs]) => [n, cs, sumOf(m, cs, only)]).filter(x => Math.abs(x[2]) >= 1).sort((a, b) => b[2] - a[2]);
   const usual = cs => E.median(base.map(x => sumOf(x, cs, only)));
   const top = Math.max(1, ...gs.map(([, cs, v]) => Math.max(v, usual(cs))));
@@ -220,7 +220,10 @@ function drawSavings(ms) {
 /* ---------- Sheets ---------- */
 function catChips(cur, pick) {
   const chip = c => el('button', { class: 'chip', 'aria-pressed': String(c === cur), onclick: () => { haptic(); pick(c); } }, el('i', { style: 'background:' + colour(c) }), catLabel(c));
-  return el('div', { class: 'chips' }, ['wants', 'needs'].flatMap(b => Object.keys(E.CATS).filter(c => c !== 'Other' && E.CATS[c].b === b).map(chip)), Object.keys(OUTSIDE).map(chip));
+  const used = {}; // most used first, "Other" last
+  M.model.tx.forEach(t => (used[t.c] = (used[t.c] || 0) + 1));
+  const cats = Object.keys(E.CATS).sort((a, b) => (a === 'Other') - (b === 'Other') || (used[b] || 0) - (used[a] || 0));
+  return el('div', { class: 'chips' }, cats.map(chip), Object.keys(OUTSIDE).map(chip));
 }
 function openPayment(t) {
   const same = M.model.tx.filter(x => x.m === t.m).length;
