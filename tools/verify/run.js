@@ -214,6 +214,9 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     const born = await yt().evaluate('born');
     await yt().evaluate('end()'); await page.waitForTimeout(300);
     check('The next song follows, skipping what is missing', await yt().evaluate('now()') === 'bbbbbbbbbbb1' && await P.locator('.song').nth(2).getAttribute('aria-current') === 'true');
+    const [out] = await Promise.all([page.waitForEvent('popup'), P.locator('.send').tap()]); await page.waitForTimeout(300);
+    check('The song can go to YouTube, and pauses here', /watch\?v=bbbbbbbbbbb/.test(out.url()) && await yt().evaluate('now()') === 'bbbbbbbbbbb2', out.url());
+    await out.close(); await yt().evaluate("state = 1; tell()"); await page.waitForTimeout(200);
     await P.locator('.down').tap(); await page.waitForTimeout(300);
     await pane.locator('.tile').first().tap();
     await page.locator('#tabs [data-v=money]').tap(); await page.waitForTimeout(300);

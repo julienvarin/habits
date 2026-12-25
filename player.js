@@ -18,7 +18,7 @@ function recordHTML(r) {
 const say = (func, args = []) => P.frame && P.frame.contentWindow && P.frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), YT);
 function playAt(i) {
   const t = P.rec.tracks[i];
-  P.at = i;
+  P.at = i; P.time = 0;
   if (P.frame) say('loadVideoById', [t.yt]);
   else {
     P.frame = el('iframe', { title: 'YouTube', allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: '', referrerpolicy: 'strict-origin-when-cross-origin',
@@ -30,6 +30,13 @@ function playAt(i) {
   }
   drawPlayer();
 }
+// iPhones pause an embedded video when the screen locks; the YouTube app (with Premium) doesn't.
+function inYouTube() {
+  const t = P.rec.tracks[P.at], at = Math.floor(P.time || 0);
+  say('pauseVideo');
+  const link = `www.youtube.com/watch?v=${encodeURIComponent(t.yt)}${at > 5 ? `&t=${at}s` : ''}`;
+  if (/iPhone|iPad/.test(navigator.userAgent)) location.href = 'youtube://' + link; else window.open(`https://${link}`);
+}
 function nextSong() {
   const i = P.rec.tracks.findIndex((t, n) => n > P.at && t.yt);
   if (i >= 0) playAt(i); else { P.on = false; drawPlayer(); }
@@ -39,6 +46,7 @@ addEventListener('message', e => {
   let d;
   try { d = JSON.parse(e.data); } catch { return; }
   clearInterval(P.hello);
+  if (d.info && typeof d.info.currentTime === 'number') P.time = d.info.currentTime;
   if (d.event === 'onError') { nextSong(); return; } // removed, or not allowed outside YouTube
   const s = d.event === 'onStateChange' ? d.info : d.info && d.info.playerState;
   if (typeof s !== 'number' || s === P.state) return;
@@ -78,6 +86,7 @@ function openPlayer(r) {
     el('div', { class: 'strip' },
       el('button', { class: 'round down', 'aria-label': 'Make small', html: svg('<path d="M5 9l7 7 7-7"/>'), onclick: () => { haptic(); foldPlayer(); } }),
       el('button', { class: 'bar-text', 'aria-label': 'Open the record', onclick: () => shape('full') }),
+      first >= 0 && el('button', { class: 'pill send', onclick: () => { haptic(); inYouTube(); } }, 'YouTube app'),
       el('button', { class: 'round toggle', onclick: () => { haptic(); say(P.on ? 'pauseVideo' : 'playVideo'); } }),
       el('button', { class: 'round', 'aria-label': 'Stop', html: ICON.x, onclick: () => { haptic(); stopPlayer(); } })),
     el('div', { class: 'screen', hidden: first < 0 }),

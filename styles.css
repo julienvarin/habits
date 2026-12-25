@@ -184,7 +184,7 @@ main, #view-today { position: absolute; inset: 0; overflow: hidden; overflow: cl
 #player.mini { left: 16px; right: 16px; bottom: calc(var(--bottom) + 84px); max-width: 588px; display: flex; align-items: center; gap: 10px; height: 64px; padding: 6px; border-radius: 26px; background: var(--card); box-shadow: var(--lift), 0 0 0 1px var(--line); }
 #player.mini .screen { flex: none; width: 74px; height: 52px; border-radius: 20px; pointer-events: none; } #player.mini .more { display: none; }
 #player.mini .strip { order: 1; flex: 1; display: flex; align-items: center; gap: 6px; } #player.mini .bar-text { text-align: left; } #player.mini .round { width: 44px; height: 44px; background: none; box-shadow: none; }
-#player.mini .down { display: none; }
+#player.mini .down, #player.mini .send { display: none; }
 #player .title { padding: 0 4px 14px; } #player .title h2 { font-size: 24px; line-height: 1.15; } #player .title p { color: var(--mut); font-weight: 600; }
 #player .note { white-space: pre-line; overflow-wrap: anywhere; font-size: 17px; }
 .song { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 6px 8px; border-radius: 18px; text-align: left; font-weight: 500; }
