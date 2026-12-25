@@ -86,6 +86,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await page.clock.install({ time: new Date(now) });
     await page.goto(home);
     await page.waitForSelector('.pane:nth-child(2) .tile, .pane:nth-child(2) .add');
+    // Loaded and drawn, however slow the machine is.
+    await page.waitForFunction(() => S.ready && M.tried && localStorage.getItem('home.extras.v1'), null, { timeout: 20000 });
     await page.waitForTimeout(900);
     return { ctx, page, d, writes, errors, net, pane: page.locator('.pane:not([inert])') };
   }
@@ -267,6 +269,9 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await page.evaluate(() => { const x = JSON.parse(localStorage.getItem('home.extras.v1')); delete x.record.tracks; delete x.record.notes; localStorage.setItem('home.extras.v1', JSON.stringify(x)); });
     await page.reload(); await page.waitForTimeout(900);
     check('A record saved by an old version is loaded again at once', /B1 is the one/.test(await a.pane.locator('.record').innerText()));
+    await page.evaluate(() => { localStorage.setItem('home.extras.v1', JSON.stringify({ day: X.day, weather: null, events: [], record: null, at: Date.now() })); });
+    await page.reload(); await page.waitForTimeout(900);
+    check('A load that was cut off is tried again at once', /Dentist/.test(await a.pane.locator('.events').innerText()) && await a.pane.locator('.record').count() === 1);
     let heads = 0;
     await page.route(u => u.pathname === '/index.html', r => { if (r.request().method() !== 'HEAD') return r.continue(); heads++; return r.fulfill({ headers: { 'Last-Modified': 'Thu, 24 Dec 2026 09:30:00 GMT' }, body: '' }); });
     const wake = async () => { await page.clock.fastForward(21000); await page.evaluate(() => dispatchEvent(new Event('online'))); await page.waitForTimeout(900); };
@@ -348,7 +353,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await a.ctx.close();
   });
 
-  await Promise.all(groups.map(g => g()));
+  // A few at a time, so a small machine keeps up.
+  await Promise.all([1, 2, 3, 4].map(async () => { while (groups.length) await groups.shift()(); }));
   await browser.close(); server.close();
   console.log(`\n${ran - failed} of ${ran} passed. Screenshots: ${OUT}`);
   process.exit(failed ? 1 : 0);

@@ -95,10 +95,11 @@ async function loadRecord() {
 async function loadExtras(force) {
   const day = dayKey(today());
   if (X.day !== day) Object.assign(X, { day, events: [], record: null, at: 0 });
-  const old = X.record && !X.record.tracks; // saved by a version that couldn't play it
+  const old = !X.record || !X.record.tracks; // cut off last time, or saved by a version that couldn't play it
   if (!force && !old && Date.now() - X.at < 15 * 60e3) return;
   X.at = Date.now();
-  await Promise.allSettled([loadWeather(), loadCalendar(), loadRecord()]);
+  const done = await Promise.allSettled([loadWeather(), loadCalendar(), loadRecord()]);
+  if (done.some(r => r.status === 'rejected')) X.at = 0; // offline, or the page was closed: try again next time
   store.set('home.extras.v1', X);
   if (view === 'today') refresh();
 }
