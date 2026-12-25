@@ -267,6 +267,23 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     const bad = await sideways(page);
     check('Money: nothing sticks out, no errors', !bad.length && !a.errors.length, [bad, a.errors]);
     await a.ctx.close();
+    // One shop, several kinds of purchase
+    const mixed = await open({ data: { money: [...fake.money.slice(0, -1), { key: 'rows-2026-12', value: [['2026-12-05', 'Bar Shop', -48], ['2026-12-12', 'Bar Shop', -9], ['2026-12-19', 'Bar Shop', -12]].map(([d, p, v]) => [d, p, v, 'Presentment', '', 'EUR', '']) }] } });
+    const mB = mixed.page.locator('#sheet-body'), last = () => mixed.writes.filter(w => w.body.key === 'overrides').at(-1)?.body.value;
+    const pick = async c => { await mB.locator('.chip', { hasText: c }).tap(); await mixed.page.waitForTimeout(250); };
+    await mixed.page.locator('#tabs [data-v=money]').tap(); await mixed.page.waitForTimeout(300);
+    await mixed.page.locator('.pill', { hasText: 'To sort' }).tap(); await mixed.page.waitForTimeout(500);
+    await mB.getByText('One by one').tap(); await mixed.page.waitForTimeout(300);
+    check('A shop lists its payments, latest first', await mB.locator('.pick').count() === 3 && /19 Dec/.test(await mB.locator('.pick').first().innerText()));
+    await mB.locator('.pick').nth(0).tap(); await mB.locator('.pick').nth(1).tap();
+    await shot(mixed.page, 'shop-mixed');
+    await pick('Eating out');
+    check('Only the picked payments change', Object.keys(last().txn).length === 2 && !last().merchant && /Not sorted/.test(await mB.locator('.pick').nth(2).innerText()), last());
+    await pick('Groceries');
+    check('The usual category leaves those alone', /Eating out/.test(await mB.locator('.pick').nth(0).innerText()) && /Groceries/.test(await mB.locator('.pick').nth(2).innerText()) && await mB.locator('.chip[aria-pressed=true]').innerText() === 'Groceries');
+    await shot(mixed.page, 'shop-mixed-done');
+    check('No errors with a mixed shop', !mixed.errors.length, mixed.errors);
+    await mixed.ctx.close();
     const late = await open({ now: '2026-12-28T10:00:00+01:00' });
     check('On payday, Today asks instead of guessing', /Got paid\?/.test(await late.pane.locator('.glance').innerText()), await late.pane.locator('.glance').innerText());
     await late.ctx.close();

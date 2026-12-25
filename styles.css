@@ -218,6 +218,8 @@ main, #view-today { position: absolute; inset: 0; overflow: hidden; overflow: cl
 .seg button[aria-pressed=true] { background: var(--thumb); color: var(--ink); box-shadow: 0 1px 4px rgba(0, 0, 0, .14); }
 .stepper { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 18px; }
 button.line { width: 100%; text-align: left; } .line > .mut { display: flex; align-items: center; gap: 8px; text-align: right; }
+.pick b { white-space: nowrap; } .pick .when { flex: 1; } .pick small { display: flex; align-items: center; gap: 7px; color: var(--mut); font-size: 13.5px; }
+.pick .check { width: 24px; height: 24px; margin: 0; } .pick[aria-pressed=true] .check { border-color: transparent; } .pick[aria-pressed=true] .check::before, .pick[aria-pressed=true] .check .i { transform: scale(1); }
 .spot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
 .stepper b { text-align: center; } .stepper small { display: block; color: var(--mut); font-size: 13.5px; font-weight: 500; }
 .stats.two { grid-template-columns: 1fr 1fr; }

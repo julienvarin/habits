@@ -250,6 +250,7 @@ function openSort() {
     return [
       el('div', { class: 'big' }, el('h3', null, g.m), el('strong', { class: net > 0 ? 'pos' : '' }, eur2(net)), el('small', null, g.rows.length > 1 ? `${g.rows.length} payments, last ${E.fmtDay(t.d)}` : E.fmtDay(t.d) + (t.r ? ' · ' + t.r.slice(0, 80) : ''))),
       el('div', { class: 'pair' }, el('button', { class: 'btn', onclick: () => { skipped.add(g.m); sheetRefresh(); } }, 'Skip'), guess && el('button', { class: 'btn pri', onclick: () => set(guess) }, guess)),
+      g.rows.length > 1 && el('button', { class: 'btn wide', onclick: () => openPlace(g.m) }, 'One by one'),
       catChips(null, set),
     ];
   });
@@ -262,16 +263,34 @@ function openPlaces() {
     const by = new Map();
     for (const t of M.model.tx) if (t.c !== 'Salary') { const p = by.get(t.m) || { m: t.m, n: 0 }; p.n++; p.t = t; by.delete(t.m); by.set(t.m, p); }
     const q = look.trim().toLowerCase(), hits = [...by.values()].reverse().filter(p => (p.m + ' ' + catLabel(p.t.c)).toLowerCase().includes(q));
-    list.replaceChildren(...hits.slice(0, 40).map(p => el('button', { class: 'line', onclick: () => openPlace(p) }, el('span', null, p.m), el('span', { class: 'mut' }, el('i', { class: 'spot', style: 'background:' + colour(p.t.c) }), catLabel(p.t.c)))));
+    list.replaceChildren(...hits.slice(0, 40).map(p => el('button', { class: 'line', onclick: () => openPlace(p.m) }, el('span', null, p.m), el('span', { class: 'mut' }, el('i', { class: 'spot', style: 'background:' + colour(p.t.c) }), catLabel(p.t.c)))));
     list.hidden = !hits.length;
   };
   openSheet('Shops', () => { fill(); return [el('input', { class: 'field', type: 'search', placeholder: 'Search', 'aria-label': 'Search', autocomplete: 'off', value: look, oninput: e => { look = e.target.value; fill(); } }), list]; });
 }
-function openPlace(p) {
-  openSheet(p.m, () => [
-    el('p', { class: 'hint' }, `${p.n} payment${p.n > 1 ? 's' : ''}, last ${E.fmtDay(p.t.d)}`),
-    catChips(p.t.c, c => { tag(p.t, c, true); openPlaces(); }),
-  ]);
+// Pick a category for the whole shop, or tap some payments first and pick one for just those.
+function openPlace(m) {
+  const picked = new Set();
+  let n = 6;
+  openSheet(m, () => {
+    const pays = M.model.tx.filter(t => t.m === m).reverse(), own = M.ov.txn || {}, some = picked.size > 0;
+    const usual = pays.find(t => !own[t.k]) || pays[0], cur = some ? null : usual.c;
+    const set = c => {
+      const o = structuredClone(M.ov);
+      if (some) { o.txn = o.txn || {}; picked.forEach(k => (o.txn[k] = c)); }
+      else (o.merchant = o.merchant || {})[m] = c; // payments you set one by one stay as they are
+      const msg = `${some ? picked.size : m} → ${catLabel(c)}`;
+      picked.clear(); saveOv(o, msg);
+      if (pays.length > 1) sheetRefresh(); else openPlaces();
+    };
+    return [
+      pays.length > 1 && el('div', { class: 'card rows' }, pays.slice(0, n).map(t => el('button', { class: 'line pick', 'aria-pressed': String(picked.has(t.k)), onclick: () => { haptic(); if (!picked.delete(t.k)) picked.add(t.k); sheetRefresh(); } },
+        el('span', { class: 'check', html: ICON.check }), el('span', { class: 'when' }, `${E.fmtDay(t.d)} ${t.d.slice(0, 4)}`, el('small', null, el('i', { class: 'spot', style: 'background:' + colour(t.c) }), catLabel(t.c))), el('b', null, eur2(t.a))))),
+      pays.length > n && el('button', { class: 'btn wide', onclick: () => { n += 50; sheetRefresh(); } }, `+ ${pays.length - n} more`),
+      el('h2', { class: 'label' }, some ? `${picked.size} picked` : pays.length > 1 ? 'Usually' : E.fmtDay(pays[0].d)),
+      catChips(cur, set),
+    ];
+  });
 }
 // The bank file comes later; this closes the month on the day the money came in.
 function openPaid() {
