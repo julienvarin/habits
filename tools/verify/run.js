@@ -42,6 +42,10 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     simple: { cats: { 'Eat out': { b: 'wants' }, Other: { b: 'wants' }, Fun: { b: 'wants' } }, into: { Coffee: 'Eat out', Bars: 'Eat out', Cash: 'Other', 'Friends & family': 'Other' } } });
   const few = E.build([t('2026-11-26', 'Boss', 100), t('2026-11-27', 'Cafe', -3), t('2026-11-28', 'Pub', -7), t('2026-11-29', 'Atm', -20), t('2026-11-30', 'Someone', 5), t('2026-12-01', 'Fair', -9)], { merchant: { Pub: 'Bars', Fair: 'Fun' } }).months[0];
   check('A shorter list takes in every payment, also ones tagged with an old name', few.cats['Eat out'] === 10 && few.cats.Other === 15 && few.cats.Fun === 9 && few.spent === 34, few.cats);
+  E.configure({ payday: 26, cats: { Flat: { b: 'needs' }, Food: { b: 'needs' } }, groups: {}, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Flat', p: 'Tenant|Landlord' }, { c: 'Food', p: 'Shop' }],
+    simple: { cats: { Food: { b: 'needs' } }, into: { Flat: 'Sublet' }, side: ['Sublet'] } });
+  const pass = E.build([t('2026-11-26', 'Boss', 100), t('2026-11-27', 'Tenant', 90), t('2026-11-28', 'Landlord', -95), t('2026-11-29', 'Shop', -10)], {}).months[0];
+  check('Money that passes through is neither earned nor spent', pass.income === 100 && pass.spent === 10 && pass.kept === 90 && pass.side.Sublet === -5, pass);
   E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
   check('Changing a whole shop also changes its one-offs', ms({ merchant: { Shop: 'Shopping' } }).at(-1).cats.Shopping === 15);
 }
@@ -325,6 +329,16 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     const bad = await sideways(page);
     check('Money: nothing sticks out, no errors', !bad.length && !a.errors.length, [bad, a.errors]);
     await a.ctx.close();
+    // Money that only passes through
+    const cfg = structuredClone(fake.money[0]); cfg.value.simple = { cats: cfg.value.cats, into: {}, side: ['Sublet'] };
+    cfg.value.rules.push({ c: 'Sublet', p: 'Tenant|Energy' });
+    const sub = await open({ data: { money: [cfg, ...fake.money.slice(1), { key: 'rows-2026-07', value: [['2026-07-20', 'Energy Co', -300, 'Presentment', '', 'EUR', '']] }, { key: 'rows-2026-13', value: [['2026-12-10', 'Tenant', 80, 'Credit Transfer', '', 'EUR', '']] }] } });
+    await sub.page.locator('#tabs [data-v=money]').tap(); await sub.page.waitForTimeout(300);
+    const line = sub.page.locator('#view-money .cat', { hasText: 'Sublet' });
+    check('A sublet has its own line, with its balance', /\+€80/.test(await line.innerText()) && /−€220/.test(await line.innerText()) && /€2,500/.test(await sub.page.locator('.stats').first().innerText()), await line.innerText());
+    await line.tap(); await sub.page.waitForTimeout(200); await line.scrollIntoViewIfNeeded(); await shot(sub.page, 'sublet');
+    check('and opens its payments, without errors', /Tenant/.test(await sub.page.locator('#view-money .inside').innerText()) && !sub.errors.length, sub.errors);
+    await sub.ctx.close();
     // One shop, several kinds of purchase
     const mixed = await open({ data: { money: [...fake.money.slice(0, -1), { key: 'rows-2026-12', value: [['2026-12-05', 'Bar Shop', -48], ['2026-12-12', 'Bar Shop', -9], ['2026-12-19', 'Bar Shop', -12]].map(([d, p, v]) => [d, p, v, 'Presentment', '', 'EUR', '']) }] } });
     const mB = mixed.page.locator('#sheet-body'), last = () => mixed.writes.filter(w => w.body.key === 'overrides').at(-1)?.body.value;

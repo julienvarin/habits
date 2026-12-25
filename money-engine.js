@@ -20,12 +20,14 @@
   };
 
   // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday,
-  //        simple: { cats, into: { 'Coffee': 'Eat out' } } }
+  //        simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'] } }
   // `simple` is a shorter list on top: the rules keep their fine names, people see the short ones.
+  // `side` is money that only passes through: neither earned nor spent, just a balance.
   function configure(cfg) {
     CFG = cfg;
     BASE = cfg.simple ? cfg.simple.cats : cfg.cats;
     INTO = cfg.simple ? cfg.simple.into : {};
+    api.SIDE = (cfg.simple && cfg.simple.side) || [];
     CATS = {};
     for (const k in BASE) CATS[k] = { ...BASE[k] };
     api.GROUPS = cfg.simple ? Object.fromEntries(Object.keys(BASE).map(k => [k, [k]])) : cfg.groups;
@@ -179,14 +181,15 @@
       m.rows = tx.filter(t => t.d >= m.start && t.d <= m.end);
       const cats = {}; for (const k in CATS) cats[k] = 0;
       let income = 0, moved = 0, needs = 0, wants = 0;
-      const pots = {};
+      const pots = {}, side = {};
       for (const t of m.rows) {
         if (t.c === 'Salary' || t.c === 'Other income') income += t.a;
         else if (t.c === 'To savings') { const p = potOf(t); if (p) { pots[p] = (pots[p] || 0) - t.a; moved -= t.a; } }
         else if (CATS[t.c]) cats[t.c] -= t.a;
+        else if (api.SIDE.includes(t.c)) side[t.c] = (side[t.c] || 0) + t.a;
       }
       for (const k in cats) if (CATS[k].b === 'needs') needs += cats[k]; else wants += cats[k];
-      Object.assign(m, { cats, income, needs, wants, moved, pots, spent: needs + wants, kept: income - needs - wants });
+      Object.assign(m, { cats, income, needs, wants, moved, pots, side, spent: needs + wants, kept: income - needs - wants });
     });
     // Paid early this time last year (December, usually)? Expect the same day.
     months.forEach(m => {
@@ -242,6 +245,6 @@
   const pack = t => [t.d, t.p, t.a, t.type, t.r, t.cur, t.iban || ''];
   const unpack = ([d, p, a, type, r, cur, iban]) => ({ d, p, a, type, r, cur, iban: iban || '' });
 
-  const api = { CATS, configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
+  const api = { CATS, SIDE: [], configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoneyEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

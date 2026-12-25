@@ -153,6 +153,18 @@ function whereItWent(m, base) {
     return out;
   });
 }
+// Money that only passes through, like a sublet: this month, and where it stands overall.
+function sideCards(m) {
+  return E.SIDE.map(c => {
+    const all = M.model.tx.filter(t => t.c === c), key = 's:' + c, rows = m.rows.filter(t => t.c === c).reverse();
+    if (!all.length) return null;
+    const sum = l => Math.round(l.reduce((s, t) => s + t.a, 0)), money = v => el('b', { class: v < 0 ? 'neg' : '' }, (v > 0 ? '+' : '') + eur(v));
+    return el('div', { class: 'card' }, el('button', { class: 'cat', 'aria-expanded': String(open.has(key)), onclick: () => { haptic(); open.has(key) ? open.delete(key) : open.add(key); renderMoney(); } },
+      el('span', { class: 'cat-top' }, el('span', null, c), money(sum(rows))),
+      el('span', { class: 'cat-top sub' }, el('span', { class: 'mut' }, `Since ${E.fmtDay(all[0].d)} ${all[0].d.slice(0, 4)}`), money(sum(all)))),
+      open.has(key) && el('div', { class: 'inside' }, payList(rows, key)));
+  });
+}
 // Twelve columns; tap one to open that month.
 function columns(ms, draw, hi, lo) {
   const W = 340, H = 150, bw = W / ms.length, y = v => 6 + (hi - v) / (hi - lo || 1) * (H - 28);
@@ -190,6 +202,7 @@ function drawMonth(ms) {
       old && el('button', { class: 'pill', onclick: () => csvInput.click() }, age >= STALE ? `Add CSV · ${age} days old` : 'Add CSV'),
       n > 0 && el('button', { class: 'pill', onclick: openSort }, 'To sort', el('b', null, n))),
     m.spent !== 0 && el('div', { class: 'card' }, whereItWent(m, base)),
+    sideCards(m),
     el('div', { class: 'card' }, columns(show, (x, X0, w, y) => bar(X0, w, y(0), y(x.needs), '--needs') + bar(X0, w, y(x.needs) - 1.5, y(x.spent), '--wants') + mark(X0, w, y(x.income)), hi, 0),
       el('p', { class: 'legend' }, el('i', { style: 'background:var(--needs)' }), 'Needs', el('i', { style: 'background:var(--wants)' }), 'Wants', el('i', { class: 'dash' }), 'Earned')),
   ];
@@ -223,7 +236,7 @@ function catChips(cur, pick) {
   const used = {}; // most used first, "Other" last
   M.model.tx.forEach(t => (used[t.c] = (used[t.c] || 0) + 1));
   const cats = Object.keys(E.CATS).sort((a, b) => (a === 'Other') - (b === 'Other') || (used[b] || 0) - (used[a] || 0));
-  return el('div', { class: 'chips' }, cats.map(chip), Object.keys(OUTSIDE).map(chip));
+  return el('div', { class: 'chips' }, cats.map(chip), E.SIDE.map(chip), Object.keys(OUTSIDE).map(chip));
 }
 function openPayment(t) {
   const same = M.model.tx.filter(x => x.m === t.m).length;

@@ -11,7 +11,8 @@ The one place to look each day. It replaced several overlapping apps, so its job
 6. **The day ends at 4:00**, so what you tick after midnight counts for the evening it belongs to.
 7. **Works offline, never loses a tap.**
 8. **A month runs from salary to salary.** "Got paid" starts the next one before the bank file shows it.
-9. **Don't show a number that may be wrong.** Old bank data says how old it is instead.
+9. **Money that only passes through** (a sublet) is neither earned nor spent. It gets its own balance.
+10. **Don't show a number that may be wrong.** Old bank data says how old it is instead.
 
 ## Today, top to bottom
 Date and weather · glance (next event, money per day) · Catch up · habits · tasks · calendar · record of the day.
