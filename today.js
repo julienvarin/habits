@@ -242,6 +242,8 @@ function redrawTiles(pane) {
   });
   drawRing(pane);
 }
+// Catch up and the week counts also depend on the days next to this one.
+function redrawOthers(pane) { panes.forEach(p => { if (p !== pane) renderPane(p, fromKey(p.dataset.key)); }); }
 function tap(node) {
   const pane = node.closest('.pane');
   haptic();
@@ -255,7 +257,7 @@ function tap(node) {
     node.classList.toggle('done', !t.done);
     pop(node, !t.done);
   }
-  redrawTiles(pane);
+  redrawTiles(pane); redrawOthers(pane);
 }
 function longPress(node) {
   if (node.dataset.h) { haptic(); held = true; openHabit(node.dataset.h); return; }
@@ -278,7 +280,7 @@ function submitAdd(input) {
   const list = tasksOf(pane.dataset.key);
   $('.tasks', pane).insertAdjacentHTML('beforeend', taskHTML(list[list.length - 1]));
   $('.tasks', pane).lastElementChild.classList.add('appear');
-  drawRing(pane);
+  drawRing(pane); redrawOthers(pane);
   return true;
 }
 track.addEventListener('keydown', e => {

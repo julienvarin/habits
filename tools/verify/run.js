@@ -37,6 +37,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   const paid = { paid: { d: '2026-12-22', a: 120 } }, p = ms(paid);
   check('Got paid closes the month the day before', p.at(-2).end === '2026-12-21' && !p.at(-2).partial && p.at(-2).spent === 10 && p.at(-1).id === '2027-01' && p.at(-1).income === 120 && p.at(-1).spent === 5, p.slice(-2).map(m => [m.id, m.end, m.spent, m.income]));
   const real = E.build([...rows, t('2026-12-23', 'Boss', 111)], paid).months;
+  const early = E.build([...rows, t('2026-12-23', 'Boss', 111)], {}).months.at(-1);
+  check('A payday set for the month that ended is not used for the next one', E.payday(early, { payday: '2026-12-28' }) === '2027-01-26' && E.payday(early, { payday: '2027-01-22' }) === '2027-01-22', E.payday(early, { payday: '2026-12-28' }));
   check('The real salary replaces it', real.length === p.length && real.at(-1).income === 111 && !real.at(-1).pending && real.at(-1).start === '2026-12-23');
   E.configure({ payday: 26, cats: { Coffee: { b: 'wants' }, Bars: { b: 'wants' }, Cash: { b: 'wants' } }, groups: { Old: ['Coffee'] }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Coffee', p: 'Cafe' }, { c: 'Bars', p: 'Pub' }, { c: 'Cash', p: 'Atm' }],
     simple: { cats: { 'Eat out': { b: 'wants' }, Other: { b: 'wants' }, Fun: { b: 'wants' } }, into: { Coffee: 'Eat out', Bars: 'Eat out', Cash: 'Other', 'Friends & family': 'Other' } } });
@@ -92,7 +94,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     });
     await ctx.route(home + 'config.js', r => r.fulfill({ contentType: 'text/javascript', body: "window.SUPABASE_URL='https://fake.supabase.co';window.SUPABASE_ANON_KEY='fake';" }));
     await ctx.addInitScript(([p]) => {
-      if (localStorage.getItem('habits.session')) return;
+      if (localStorage.getItem('verify.signedin')) return; // once, so a sign-out lasts
+      localStorage.setItem('verify.signedin', '1');
       localStorage.setItem('habits.session', JSON.stringify({ access_token: 'fake', refresh_token: 'fake', expires_at: 4e9, email: 'someone@example.com' }));
       localStorage.setItem('home.prefs', JSON.stringify(p));
     }, [prefs]);
@@ -276,6 +279,52 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     const m = await open({ now: '2026-12-25T04:00:00+01:00' });
     check('At 4:00 the new day starts', /25 Dec/.test(await m.pane.locator('.head').innerText()));
     await m.ctx.close();
+  });
+
+  // --- A change on one day shows on the days next to it
+  groups.push(async () => {
+    const a = await open(), { page, pane } = a;
+    await page.locator('#btn-prev').tap(); await page.waitForTimeout(1200);
+    await pane.locator('.tile').nth(4).tap();
+    await pane.locator('.tile[aria-label=Gym]').tap();
+    await pane.locator('.add input').fill('Post the letter'); await pane.locator('.add input').press('Enter');
+    await page.locator('#btn-next').tap(); await page.waitForTimeout(1200);
+    const left = await pane.locator('.left').innerText();
+    check('Ticked yesterday: Catch up no longer asks', await pane.locator('.left-habits [aria-label^="Music"]').count() === 0);
+    check('Added yesterday: Catch up shows it', /Post the letter/.test(left), left);
+    const gym = await pane.locator('.tile[aria-label=Gym]').innerText(), real = await page.evaluate(() => { const h = S.habits.find(x => x.name === 'Gym'); return `${weekCount(h, mondayOf(today()))}/3`; });
+    check('Ticked yesterday: the week count follows', gym.includes(real), [gym, real]);
+    check('No errors across days', !a.errors.length, a.errors);
+    await a.ctx.close();
+  });
+
+  // --- Nothing is lost on the way to the database
+  groups.push(async () => {
+    const a = await open(), { page } = a;
+    a.net.down = true;
+    const id = await page.evaluate(async () => {
+      const tried = () => new Promise(r => setTimeout(r, 200)); // the first try fails, then everything waits
+      const row = { id: crypto.randomUUID(), name: 'Walk', color: '#16c26b', section: null, sort_order: 9, archived: false, per_week: null, icon: null, short_label: null };
+      commit({ t: 'habit', row }); await tried(); setTick(row, dayKey(today()), true); await tried(); commit({ t: 'habit', row: { ...row, name: 'Long walk' } });
+      const item = { id: 'undo', text: 'Undo me', label: null, kind: 'todo', done: false, created_at: 1, done_at: null };
+      commit({ t: 'todo', row: item }); commit({ t: 'todoDel', id: item.id }); commit({ t: 'todo', row: item });
+      return row.id;
+    });
+    a.net.down = false;
+    await page.evaluate(() => flush()); await page.waitForTimeout(600);
+    const at = f => a.writes.findIndex(f), made = at(w => w.table === 'habits' && w.body?.id === id), tick = at(w => w.table === 'entries' && w.body?.habit_id === id);
+    check('Offline: a new habit is sent before its ticks, also when renamed', made >= 0 && tick > made && a.writes[made].body.name === 'Long walk', [made, tick]);
+    check('Offline: delete then Undo keeps the item', a.writes.filter(w => w.table === 'todos').at(-1)?.method === 'POST');
+
+    // The server ends the session while the phone still thinks it is good.
+    const no = status => r => r.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' }, body: '{}' });
+    await a.ctx.route(/\/rest\/v1\//, r => r.request().method() === 'OPTIONS' ? no(204)(r) : no(401)(r));
+    await a.ctx.route(/\/auth\/v1\/token/, r => r.request().method() === 'OPTIONS' ? no(204)(r) : no(400)(r));
+    await page.evaluate(() => setTick(S.habits[0], dayKey(today()), true)).catch(() => {}); // the page reloads to sign in
+    await page.locator('#gate-email').waitFor({ timeout: 10000 });
+    const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('home.queue.v1')));
+    check('Signed out by the server: the last tap waits for the next sign-in', kept.length === 1 && kept[0].t === 'tick', kept);
+    await a.ctx.close();
   });
 
   // --- A new version, and what an old one left behind

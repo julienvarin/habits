@@ -224,7 +224,7 @@
 
   // Next payday: the usual day of the month, or the Monday after a weekend.
   function payday(m, o) {
-    if (o.payday && o.payday > m.start) return o.payday;
+    if (o.payday && span(m.start, o.payday) > 7) return o.payday; // closer than that, it was for the month before
     const d = new Date(Date.UTC(+m.id.slice(0, 4), +m.id.slice(5) - 1, m.early || CFG.payday || 26, 12));
     while (d.getUTCDay() % 6 === 0) d.setUTCDate(d.getUTCDate() + (m.early ? -1 : 1));
     return d.toISOString().slice(0, 10);

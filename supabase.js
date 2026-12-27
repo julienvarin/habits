@@ -118,7 +118,8 @@
     if (schema) { headers["Accept-Profile"] = schema; headers["Content-Profile"] = schema; }
     const res = await fetch(URL + "/rest/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (res.status === 401 && session && !retried) {
-      await refresh();
+      // Still a 401 if that fails: the change waits in the queue for the next sign-in.
+      try { await refresh(); } catch (e) { throw Object.assign(e, { status: e.status && 401 }); }
       return req(path, { method, body, prefer, schema }, true);
     }
     const txt = await res.text();

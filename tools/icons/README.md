@@ -13,4 +13,4 @@ python3 crop.py out/*.png
 python3 -c "from PIL import Image; import glob,os; [Image.open(f).resize((320,320)).save('../../img/habits/'+os.path.basename(f)[:-4]+'.webp',quality=88,method=6) for f in glob.glob('out/*.png')]"
 ```
 
-and map the habit's name to it in `ICON_GUESSES` (app.js).
+and map the habit's name to it in `HABIT_IMAGES` (habits.js).

@@ -79,14 +79,16 @@ function setState(d) {
   S.habits = d.habits; S.entries = new Set(d.entries); S.todos = d.todos; S.tasks = d.tasks; S.ready = true;
   queue.forEach(applyOp);
 }
-const opKey = op => [op.t.replace('Del', ''), op.h, op.d, op.id, op.row && op.row.id, op.k].join('|');
+const opKey = op => [op.t.replace('Del', ''), op.h, op.d, op.id || (op.row && op.row.id), op.k].join('|');
 
 function commit(...ops) {
   for (const op of ops) {
     applyOp(op);
-    // A newer change to the same thing replaces one that hasn't left yet.
-    queue = queue.filter((q, i) => (i === 0 && sending) || opKey(q) !== opKey(op));
-    queue.push(op);
+    // A newer change to the same thing takes the place of one that hasn't left yet,
+    // so a new habit still goes out before its ticks.
+    const waiting = (q, i) => !(i === 0 && sending) && opKey(q) === opKey(op), at = queue.findIndex(waiting);
+    queue = queue.filter((q, i) => !waiting(q, i));
+    queue.splice(at < 0 ? queue.length : at, 0, op);
   }
   store.set(QUEUE, queue);
   saveCache();
