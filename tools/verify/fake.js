@@ -41,4 +41,12 @@ const youtube = `<body style="margin:0;background:#345"><script>
   window.end = () => { state = 0; tell(); }; window.now = () => id + state; window.born = Math.random();
 </script>`;
 
-module.exports = { record, youtube, NOW, day, habits, entries, tasks, todos, money, ical };
+// Dry all day; tests pass their own rain and cold.
+const weather = ({ rain = {}, cold = {}, code = 3, snow = false } = {}) => {
+  const time = [0, 1].flatMap(n => Array.from({ length: 24 }, (_, h) => `${day(n)}T${String(h).padStart(2, '0')}:00`)), at = (o, t, d) => o[t.slice(5)] ?? d;
+  return { current: { time: `${day(0)}T10:00`, temperature_2m: 4, weather_code: code, is_day: 1 },
+    hourly: { time, temperature_2m: time.map(t => at(cold, t, 4)), precipitation: time.map(t => at(rain, t, 0) ? 1 : 0), precipitation_probability: time.map(t => at(rain, t, 0)), weather_code: time.map(() => snow ? 73 : 61) } };
+};
+const repeat = (id, v) => ({ key: 'repeat:' + id, value: JSON.stringify({ from: day(-20), ...v }) });
+
+module.exports = { weather, repeat, record, youtube, NOW, day, habits, entries, tasks, todos, money, ical };

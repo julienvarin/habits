@@ -143,13 +143,15 @@
 
   window.db = {
     async load() {
-      const [habits, entries, todos, tasks] = await Promise.all([
+      const [habits, entries, todos, tasks, repeats] = await Promise.all([
         all("/habits?select=*&archived=eq.false&order=sort_order.asc,created_at.asc"),
         all("/entries?select=habit_id,date&order=date.asc,habit_id.asc"),
         all("/todos?select=id,text,label,kind,done,created_at,done_at&order=created_at.asc,id.asc"),
         all("/tasks?select=id,day,text,done,done_at,position&deleted=eq.false&order=day.asc,position.asc,id.asc", "fortoday"),
+        all("/prefs?select=key,value&key=like.repeat:*&value=not.is.null&order=key.asc"),
       ]);
-      return { habits, entries: entries.map(e => e.habit_id + "|" + e.date), todos, tasks };
+      return { habits, entries: entries.map(e => e.habit_id + "|" + e.date), todos, tasks,
+        repeats: repeats.map(r => ({ ...JSON.parse(r.value), id: r.key.slice(7) })) };
     },
     money: () => all("/money?select=key,value&order=key.asc"),
     // Every write is an operation that is safe to repeat (see core.js).
@@ -162,6 +164,7 @@
         case "todo":     return upsert("/todos", op.row);
         case "todoDel":  return del("/todos?id=eq." + id(op.id));
         case "habit":    return upsert("/habits", op.row);
+        case "repeat":   return upsert("/prefs?on_conflict=key", { key: "repeat:" + op.id, value: op.v && JSON.stringify(op.v) });
         case "money":    return upsert("/money", { key: op.k, value: op.v, updated_at: new Date().toISOString() });
       }
     },

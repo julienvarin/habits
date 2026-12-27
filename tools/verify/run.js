@@ -1,6 +1,6 @@
 // Opens the real app in a phone-sized browser with an invented backend, uses it
 // like a person would, and tries to break it. Nothing reaches the real database.
-//   node tools/verify/run.js [folder for screenshots]
+//   node tools/verify/run.js [folder for screenshots] [only the parts that mention this]
 const { chromium } = require('playwright');
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os');
 const fake = require('./fake.js');
@@ -64,7 +64,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   const browser = await chromium.launch();
 
   async function open({ width = 393, height = 852, scheme = 'light', prefs = {}, data = {}, now = fake.NOW } = {}) {
-    const d = { ...structuredClone({ habits: fake.habits, entries: fake.entries, tasks: fake.tasks, todos: fake.todos, money: fake.money, ical: fake.ical, record: fake.record }), ...data };
+    const d = { ...structuredClone({ habits: fake.habits, entries: fake.entries, tasks: fake.tasks, todos: fake.todos, money: fake.money, ical: fake.ical, record: fake.record, prefs: [], weather: fake.weather() }), ...data };
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, colorScheme: scheme, timezoneId: 'Europe/Berlin', locale: 'en-GB', serviceWorkers: 'block' });
     const net = { down: false }, writes = [], errors = [];
     const json = (r, body, status = 200) => r.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(body) });
@@ -76,7 +76,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
       if (u.origin === 'https://www.youtube.com') return r.fulfill({ contentType: 'text/html', body: fake.youtube });
       if (u.pathname.endsWith('/functions/v1/morning')) return r.fulfill({ status: 200, contentType: 'text/calendar', headers: { 'Access-Control-Allow-Origin': '*' }, body: d.ical });
       if (u.hostname.startsWith('geocoding')) return json(r, { results: [{ latitude: 52.5, longitude: 13.4 }] });
-      if (u.hostname.includes('open-meteo')) return json(r, { current: { temperature_2m: 4, weather_code: 3, is_day: 1 } });
+      if (u.hostname.includes('open-meteo')) return json(r, d.weather);
       const m = u.pathname.match(/\/rest\/v1\/(\w+)/);
       if (!m) return r.abort();
       const table = m[1];
@@ -85,7 +85,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
       writes.push({ table, method: q.method(), body, query: u.search });
       const rows = d[table] = d[table] || [];
       if (q.method() === 'POST') {
-        const same = x => table === 'entries' ? x.habit_id === body.habit_id && x.date === body.date : table === 'money' ? x.key === body.key : x.id === body.id;
+        const same = x => table === 'entries' ? x.habit_id === body.habit_id && x.date === body.date : ['money', 'prefs'].includes(table) ? x.key === body.key : x.id === body.id;
         const i = rows.findIndex(same);
         if (i < 0) rows.push(body); else rows[i] = { ...rows[i], ...body };
         d[table] = d[table].filter(x => !x.deleted);
@@ -100,6 +100,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
       localStorage.setItem('home.prefs', JSON.stringify(p));
     }, [prefs]);
     const page = await ctx.newPage();
+    page.setDefaultTimeout(10000);
     page.on('pageerror', e => errors.push(e.message));
     await page.clock.install({ time: new Date(now) });
     await page.goto(home);
@@ -298,6 +299,93 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await a.ctx.close();
   });
 
+  // --- Tomorrow's calendar, weather that warns, a calm evening
+  groups.push(async () => {
+    const more = (...l) => fake.ical.replace('END:VCALENDAR', l.map(([d, t, s], i) => `BEGIN:VEVENT\r\nUID:m${i}\r\nDTSTART${t ? '' : ';VALUE=DATE'}:${fake.day(d).replace(/-/g, '')}${t && 'T' + t}\r\nSUMMARY:${s}\r\nEND:VEVENT\r\n`).join('') + 'END:VCALENDAR');
+    const ical = more([1, '', 'Holiday'], [1, '083000', 'Early train'], [1, '120000', 'Lunch'], [3, '180000', 'Concert']);
+    const a = await open({ data: { ical, weather: fake.weather({ rain: { [fake.day(0).slice(5) + 'T06:00']: 90, [fake.day(0).slice(5) + 'T17:00']: 80 } }) } }), { page, pane } = a, head = p => p.locator('.head p').innerText();
+    check('Rain on the way shows once, with its hour', /rain at 17:00$/.test(await head(pane)), await head(pane));
+    await shot(page, 'today-rain');
+    check('Today does not show tomorrow\'s events', !/Early train/.test(await pane.innerText()));
+    await page.locator('#btn-next').tap(); await page.waitForTimeout(1200);
+    check('Tomorrow shows its own events', /Early train[\s\S]*Lunch/.test(await pane.locator('.events').innerText()) && !/Dentist/.test(await pane.innerText()) && !/rain/.test(await head(pane)));
+    await shot(page, 'tomorrow');
+    for (let i = 0; i < 2; i++) { await page.locator('#btn-next').tap(); await page.waitForTimeout(1200); }
+    check('So do the days after', /Concert/.test(await pane.locator('.events').innerText()));
+    await page.clock.setFixedTime(new Date('2026-12-24T17:30:00+01:00')); await page.evaluate(() => { current = today(); renderToday(); });
+    check('The warning goes once it is past', !/rain/.test(await head(pane)), await head(pane));
+    check('No errors with weather and calendar', !a.errors.length, a.errors);
+    await a.ctx.close();
+    for (const [name, w, want] of [['Dry: no warning', {}, /☁️$/], ['Snow says snow', { rain: { '12-24T15:00': 70 }, snow: true }, /snow at 15:00$/], ['Already raining: no warning', { rain: { '12-24T15:00': 90 }, code: 61 }, /🌧️$/],
+      ['Hard frost tonight', { cold: { '12-25T05:00': -6 } }, /−6° tonight$/], ['A light frost says nothing', { cold: { '12-25T05:00': -1 } }, /☁️$/], ['Unlikely rain says nothing', { rain: { '12-24T15:00': 30 } }, /☁️$/]]) {
+      const b = await open({ data: { weather: fake.weather(w) } });
+      check(name, want.test(await head(b.pane)), await head(b.pane)); await b.ctx.close();
+    }
+  });
+  groups.push(async () => {
+    const ev = (d, t, s) => `BEGIN:VEVENT\r\nUID:${s}\r\nDTSTART:${fake.day(d).replace(/-/g, '')}T${t}\r\nSUMMARY:${s}\r\nEND:VEVENT\r\n`;
+    const ical = fake.ical.replace('END:VCALENDAR', ev(1, '083000', 'Early train') + ev(0, '233000', 'Late call') + 'END:VCALENDAR');
+    const before = await open({ now: '2026-12-24T20:59:00+01:00', data: { ical } });
+    check('Before 21:00 money still shows', /a day/.test(await before.pane.locator('.glance').innerText()) && !/train/.test(await before.pane.locator('.glance').innerText())); await before.ctx.close();
+    const a = await open({ now: '2026-12-24T21:05:00+01:00', width: 320, height: 568, prefs: { size: 3 }, data: { ical } }), { page, pane } = a, text = await pane.locator('.glance').innerText();
+    check('Evening: tomorrow instead of money', /23:30\s*Late call/.test(text) && /Fri 08:30\s*Early train/.test(text) && !/€/.test(text), text);
+    check('Evening: nothing sticks out', !(await sideways(page)).length, await sideways(page));
+    await shot(page, 'today-evening');
+    await pane.locator('[data-go=tomorrow]').tap(); await page.waitForTimeout(1200);
+    check('Tapping it opens tomorrow', await pane.locator('h1').innerText() === 'Tomorrow');
+    await a.ctx.close();
+    const night = await open({ now: '2026-12-25T01:00:00+01:00', data: { ical } });
+    check('After midnight it is still about the morning ahead', /Fri 08:30/.test(await night.pane.locator('.glance').innerText())); await night.ctx.close();
+  });
+
+  // --- Repeating tasks. The 24th is a Thursday
+  groups.push(async () => {
+    const prefs = [fake.repeat('a', { text: 'Feed the cat', time: '10:00', dow: [4] }), fake.repeat('b', { text: 'Sweep <b>up</b>', time: '09:00', dow: [4, 5] }), fake.repeat('c', { text: 'Pay the club', dom: 31 }), fake.repeat('d', { text: 'Empty the bin', dow: [2] })];
+    const a = await open({ data: { prefs: [...prefs] } }), { page, pane } = a, names = () => pane.locator('.task .text').allInnerTexts();
+    const hold = async (text, item) => { const n = pane.locator('.task', { hasText: text }); await n.evaluate(x => x.scrollIntoView({ block: 'center' })); await page.waitForTimeout(100); const b = await n.boundingBox(); await page.mouse.move(b.x + 80, b.y + 20); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.locator('.menu-list button', { hasText: item }).tap(); await page.waitForTimeout(300); };
+    check('Repeating tasks come first, by time', (await names()).slice(0, 3).join('|') === 'Sweep <b>up</b>|Feed the cat|Call the plumber', await names());
+    check('Their time shows', await pane.locator('.task time').allInnerTexts().then(l => l.join()) === '09:00,10:00');
+    check('A missed one is in Catch up, once', await pane.locator('.left-task', { hasText: 'Empty the bin' }).count() === 1 && !/Feed|Sweep/.test(await pane.locator('.left').innerText()), await pane.locator('.left').innerText());
+    await shot(page, 'today-repeat');
+    await pane.locator('.task', { hasText: 'Feed the cat' }).tap(); await page.waitForTimeout(400);
+    check('Ticking saves that day only', wrote(a, 'tasks', w => w.body.id === 'rp-a-2026-12-24' && w.body.done && w.body.day === fake.day(0)) && !wrote(a, 'prefs', () => true));
+    await page.evaluate(() => pull()); await page.waitForTimeout(400);
+    check('It stays ticked, and is not there twice', (await names()).filter(x => x === 'Feed the cat').length === 1 && await pane.locator('.task.done', { hasText: 'Feed the cat' }).count() === 1);
+    await hold('Sweep', 'Skip');
+    check('Skip hides it today', !(await names()).join().includes('Sweep'));
+    await page.locator('#toast button').tap(); await page.waitForTimeout(200);
+    check('Undo brings it back', (await names()).join().includes('Sweep'));
+    await hold('Sweep', 'Skip'); await page.evaluate(() => pull()); await page.waitForTimeout(300);
+    check('and the next one still comes', !(await names()).join().includes('Sweep') && await page.evaluate(() => tasksOf('2026-12-25').some(t => t.text.startsWith('Sweep')) && tasksOf('2026-12-31').some(t => t.text.startsWith('Sweep'))));
+    check('The 31st is the last day of short months', await page.evaluate(() => ['2026-12-31', '2027-01-31', '2027-02-28', '2027-04-30', '2028-02-29'].every(k => repeatsFor(k).some(t => t.text === 'Pay the club')) && !['2026-12-30', '2027-01-30', '2028-02-28'].some(k => repeatsFor(k).some(t => t.text === 'Pay the club'))));
+
+    await hold('Call the plumber', 'Repeat');
+    await page.locator('#sheet .seg button', { hasText: 'Weekly' }).tap(); await page.locator('#sheet input[type=time]').fill('18:30'); await page.waitForTimeout(200);
+    await shot(page, 'repeat-sheet');
+    await page.locator('#sheet .days button[aria-label=Friday]').tap(); await page.locator('#sheet-close').tap(); await page.waitForTimeout(600);
+    check('A task can be made to repeat', (await names()).filter(x => x === 'Call the plumber').length === 1 && await page.evaluate(() => ['2026-12-25', '2026-12-31'].every(k => tasksOf(k).filter(t => t.text === 'Call the plumber').length === 1) && !tasksOf('2026-12-26').some(t => t.text === 'Call the plumber')) && /18:30/.test(await pane.locator('.task', { hasText: 'plumber' }).innerText()));
+    await hold('Call the plumber', 'Repeat'); await page.locator('#sheet .days button[aria-label=Friday]').tap(); await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
+    await hold('Call the plumber', 'Move to tomorrow');
+    check('Moved: today is empty, tomorrow has it', !(await names()).includes('Call the plumber'));
+    await page.locator('#btn-next').tap(); await page.waitForTimeout(1200);
+    await hold('Call the plumber', 'Repeat');
+    await page.locator('#sheet .seg button', { hasText: 'Monthly' }).tap(); await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
+    check('A moved one that gets a new rule is not there twice', await page.evaluate(() => tasksOf('2026-12-24').concat(tasksOf('2026-12-25'), tasksOf('2027-01-25')).filter(t => t.text === 'Call the plumber').length) === 2, await page.evaluate(() => ['2026-12-24', '2026-12-25', '2027-01-25'].map(k => tasksOf(k).filter(t => t.text === 'Call the plumber').length)));
+    await hold('Call the plumber', 'Repeat');
+    await page.locator('#sheet .seg button', { hasText: 'Never' }).tap(); await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
+    await page.evaluate(() => pull()); await page.waitForTimeout(400);
+    check('Never: this one stays, no more come', await page.evaluate(() => tasksOf('2026-12-25').filter(t => t.text === 'Call the plumber').length === 1 && !tasksOf('2027-01-25').length), a.d.prefs);
+    check('No errors with repeating tasks', !a.errors.length, a.errors);
+    await a.ctx.close();
+
+    const s = await open({ width: 320, height: 568, prefs: { size: 3 }, scheme: 'dark', data: { prefs } });
+    check('Repeating tasks fit a small screen with big text', !(await sideways(s.page)).length, await sideways(s.page));
+    await s.pane.locator('.tasks').evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'repeat-small');
+    await s.page.evaluate(() => openRepeat(findTask('rp-b-2026-12-24'))); await s.page.waitForTimeout(600);
+    check('Its sheet fits too', await s.page.evaluate(() => [...document.querySelectorAll('#sheet *')].every(n => n.getBoundingClientRect().right <= innerWidth + 1))); await shot(s.page, 'repeat-sheet-small');
+    await s.ctx.close();
+  });
+
   // --- Nothing is lost on the way to the database
   groups.push(async () => {
     const a = await open(), { page } = a;
@@ -436,6 +524,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await a.ctx.close();
   });
 
+  if (process.argv[3]) groups.splice(0, groups.length, ...groups.filter(g => String(g).includes(process.argv[3])));
   // A few at a time, so a small machine keeps up.
   await Promise.all([1, 2, 3, 4].map(async () => { while (groups.length) await groups.shift()(); }));
   await browser.close(); server.close();

@@ -17,5 +17,10 @@ The one place to look each day. It replaced several overlapping apps, so its job
 ## Today, top to bottom
 Date and weather · glance (next event, money per day) · Catch up · habits · tasks · calendar · record of the day.
 
+- **Weather warns** only when it changes plans: rain or snow on the way today, or a hard frost tonight.
+- **From 21:00** the glance shows tomorrow's first event instead of money.
+- **The calendar** also shows on the coming seven days.
+- **Repeating tasks** (hold a task → Repeat) appear on their day, first, with their time. Missed ones go to Catch up once. The 31st means the last day of the month.
+
 ## Taken out on purpose
 Stress board, stats dashboard, journal, weight, meals, news, departures. Don't bring them back unless the owner asks. Their tables still hold data, so don't drop them.

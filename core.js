@@ -32,6 +32,7 @@ const ICON = {
   pencil: svg('<path d="M16.5 3.500l4 4L8 20H4v-4z"/>'),
   next: svg('<path d="M4 12h15M13 6l6 6-6 6"/>'),
   trash: svg('<path d="M4 7h16M9 7V4.500h6V7M6.5 7l1 13h9l1-13"/>'),
+  repeat: svg('<path d="M4 11V9.5a3 3 0 0 1 3-3h12M16 3.5l3 3-3 3M20 13v1.500a3 3 0 0 1-3 3H5M8 20.500l-3-3 3-3"/>'),
   up: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
   down: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
 };
@@ -51,7 +52,7 @@ const fmt = (d, o) => d.toLocaleDateString('en-GB', o);
  * Every change is applied to `S` at once, cached on the device, and queued.
  * The queue is sent in order; it survives restarts and being offline. */
 const CACHE = 'home.cache.v1', QUEUE = 'home.queue.v1', MONEY = 'home.money.v1';
-const S = { habits: [], entries: new Set(), todos: [], tasks: [], ready: false };
+const S = { habits: [], entries: new Set(), todos: [], tasks: [], repeats: [], ready: false };
 let queue = store.get(QUEUE, []);
 let sending = false, sent = 0;
 
@@ -68,15 +69,19 @@ function applyOp(op) {
       break;
     case 'todo': upsertInto(S.todos, op.row); break;
     case 'todoDel': S.todos = S.todos.filter(t => t.id !== op.id); break;
+    case 'repeat':
+      S.repeats = S.repeats.filter(r => r.id !== op.id);
+      if (op.v) S.repeats.push({ ...op.v, id: op.id });
+      break;
     case 'habit':
       upsertInto(S.habits, op.row);
       S.habits = S.habits.filter(h => !h.archived).sort((a, b) => a.sort_order - b.sort_order);
       break;
   }
 }
-function saveCache() { store.set(CACHE, { habits: S.habits, entries: [...S.entries], todos: S.todos, tasks: S.tasks }); }
+function saveCache() { store.set(CACHE, { habits: S.habits, entries: [...S.entries], todos: S.todos, tasks: S.tasks, repeats: S.repeats }); }
 function setState(d) {
-  S.habits = d.habits; S.entries = new Set(d.entries); S.todos = d.todos; S.tasks = d.tasks; S.ready = true;
+  S.habits = d.habits; S.entries = new Set(d.entries); S.todos = d.todos; S.tasks = d.tasks; S.repeats = d.repeats || []; S.ready = true;
   queue.forEach(applyOp);
 }
 const opKey = op => [op.t.replace('Del', ''), op.h, op.d, op.id || (op.row && op.row.id), op.k].join('|');

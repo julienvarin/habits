@@ -95,7 +95,8 @@ create table if not exists weights (
 );
 alter table weights enable row level security;
 
--- Small app settings shared across devices (e.g. weight_goal).
+-- Small app settings shared across devices (e.g. weight_goal), and one row per
+-- repeating task (`repeat:<id>`, see repeat.js).
 create table if not exists prefs (
   key text primary key,
   value text

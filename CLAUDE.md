@@ -12,7 +12,7 @@ Read before changing things: `docs/PRODUCT.md` (what belongs in it), `docs/DESIG
 
 ## Map
 - `core.js`: state `S`, offline queue (`commit`), dates, sheet, menu, toast. All saves go through `commit(op)`; each op must be safe to send twice.
-- `today.js`: Today and swiping. `habits.js`: icons, streaks, habit sheets. `lists.js`, `money.js`: their tabs.
+- `today.js`: Today and swiping. `repeat.js`: repeating tasks; only the rule is stored, in the private `prefs` table (`repeat:<id>`). `habits.js`: icons, streaks, habit sheets. `lists.js`, `money.js`: their tabs.
 - `money-engine.js`: sorts payments and builds months. Generic; the rules are in the private `money` table.
 - `player.js`: plays the record of the day in a YouTube frame, big or as a small bar.
 - `extras.js`: weather, calendar, record of the day. Each one is simply absent if it can't load.

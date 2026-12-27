@@ -2,7 +2,7 @@
 /* The few outside things on Today: weather, calendar, record of the day.
  * Each is cached for the day and simply absent when it can't load. */
 
-const X = Object.assign({ day: '', weather: null, events: [], record: null, at: 0 }, store.get('home.extras.v1', {}));
+const X = Object.assign({ day: '', weather: null, warn: null, events: [], ahead: {}, record: null, at: 0 }, store.get('home.extras.v1', {}));
 const getJSON = async (url, opts) => { const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
 
 // WMO weather codes → icon.
@@ -12,9 +12,24 @@ async function loadWeather() {
   const g = await getJSON('https://geocoding-api.open-meteo.com/v1/search?count=1&name=' + encodeURIComponent(city()));
   const p = g.results && g.results[0];
   if (!p) throw new Error('City not found');
-  const w = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&timezone=auto&forecast_days=1&current=temperature_2m,weather_code,is_day`);
+  const w = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${p.latitude}&longitude=${p.longitude}&timezone=auto&forecast_days=2&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation,precipitation_probability`);
   X.weather = `${Math.round(w.current.temperature_2m)}° ${sky(w.current.weather_code, w.current.is_day)}`;
+  X.warn = weatherWarning(w);
 }
+// Only what changes plans: rain or snow on the way today, or a hard frost tonight. { until, text }, or null.
+function weatherWarning({ current: c, hourly: h }) {
+  if (!h || !c.time) return null;
+  const day = c.time.slice(0, 10), next = h.time.findIndex(t => t > c.time);
+  if (next < 0) return null;
+  if (c.weather_code < 51) { // not already coming down
+    const i = h.time.findIndex((t, i) => i >= next && t.slice(0, 10) === day && t.slice(11) >= '07:00' && h.precipitation_probability[i] >= 60 && h.precipitation[i] >= 0.2);
+    if (i >= 0) return { until: h.time[i], text: `${[71, 73, 75, 77, 85, 86].includes(h.weather_code[i]) ? 'snow' : 'rain'} at ${h.time[i].slice(11)}` };
+  }
+  const end = dayKey(addDays(fromKey(day), 1)) + 'T08:00', night = h.temperature_2m.filter((_, i) => i >= next && h.time[i] >= day + 'T20:00' && h.time[i] <= end);
+  const low = Math.round(Math.min(...night));
+  return low <= -3 && low <= c.temperature_2m - 5 ? { until: end, text: `${low}° tonight`.replace('-', '−') } : null;
+}
+function warningNow() { const n = new Date(); return X.warn && X.warn.until > `${dayKey(n)}T${pad(n.getHours())}:${pad(n.getMinutes())}` ? X.warn.text : ''; }
 
 /* ---------- Calendar (iCal through the `morning` function) ---------- */
 const DOW = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
@@ -81,7 +96,10 @@ function eventsOn(ical, day) {
 }
 async function loadCalendar() {
   const r = await fetch(`${window.SUPABASE_URL}/functions/v1/morning?source=ical`, { headers: await auth.headers(), signal: AbortSignal.timeout(20000) });
-  if (r.ok) X.events = eventsOn(await r.text(), today());
+  if (!r.ok) { X.ahead = { ...X.ahead, [dayKey(today())]: X.events }; return; } // no calendar set up
+  const ical = await r.text(), days = Array.from({ length: 8 }, (_, n) => addDays(today(), n)); // today and a week ahead
+  X.ahead = Object.fromEntries(days.map(d => [dayKey(d), eventsOn(ical, d)]));
+  X.events = X.ahead[dayKey(today())];
 }
 
 /* ---------- Record of the day (Discogs, through the `morning` function) ---------- */
@@ -94,8 +112,8 @@ async function loadRecord() {
 
 async function loadExtras(force) {
   const day = dayKey(today());
-  if (X.day !== day) Object.assign(X, { day, events: [], record: null, at: 0 });
-  const old = !X.record || !X.record.tracks; // cut off last time, or saved by a version that couldn't play it
+  if (X.day !== day) Object.assign(X, { day, warn: null, events: X.ahead[day] || [], record: null, at: 0 });
+  const old = !X.record || !X.record.tracks || !X.ahead[day]; // cut off last time, or saved by a version that couldn't play it
   if (!force && !old && Date.now() - X.at < 15 * 60e3) return;
   X.at = Date.now();
   const done = await Promise.allSettled([loadWeather(), loadCalendar(), loadRecord()]);

@@ -6,7 +6,8 @@ const pager = $('#view-today'), track = $('#track');
 let panes = $$('.pane', track);
 let current = today();
 
-const tasksOf = k => S.tasks.filter(t => t.day === k).sort((a, b) => a.position - b.position);
+// Repeating ones come first, by time.
+const tasksOf = k => [...S.tasks.filter(t => t.day === k), ...repeatsFor(k)].sort((a, b) => a.position - b.position || timeOf(a).localeCompare(timeOf(b)));
 const taskRow = (t, patch) => ({ id: t.id, day: t.day, text: t.text, done: t.done, done_at: t.done_at, position: t.position, deleted: false, ...patch, updated_at: new Date().toISOString() });
 const nextPos = k => Math.max(-1, ...tasksOf(k).map(t => t.position)) + 1;
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -14,6 +15,13 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 function addTask(k, text, id) { commit({ t: 'task', row: taskRow({ id: id || newId(), day: k, text, done: false, done_at: null, position: nextPos(k) }) }); }
 function moveTask(t, k) { commit({ t: 'task', row: taskRow(t, { day: k, position: nextPos(k) }) }); }
 function dropTask(t) {
+  const r = ruleOf(t);
+  if (r) { // only this day; the rule goes on
+    const { id, ...v } = r, saved = S.tasks.some(x => x.id === t.id);
+    commit({ t: 'repeat', id, v: { ...v, skip: [...(v.skip || []).slice(-30), originOf(t)] } }, ...(saved ? [{ t: 'task', row: taskRow(t, { deleted: true }) }] : []));
+    toast('Skipped', () => { saveRule(id, v); if (saved) commit({ t: 'task', row: taskRow(t) }); renderToday(); });
+    return;
+  }
   commit({ t: 'task', row: taskRow(t, { deleted: true }) });
   toast('Deleted', () => { commit({ t: 'task', row: taskRow(t) }); renderToday(); });
 }
@@ -48,13 +56,13 @@ function tileHTML(h, k) {
     `<span class="tile-img"><img src="${habitImage(h)}" alt="" draggable="false"><i>${ICON.check}</i></span>` +
     `<span class="tile-word">${esc(habitWord(h))}${weekly(h) ? `<em>${n}/${h.per_week}</em>` : ''}</span></div>`;
 }
-const taskHTML = t => `<li class="task tap${t.done ? ' done' : ''}" data-id="${esc(t.id)}" role="checkbox" aria-checked="${!!t.done}" tabindex="0"><span class="check">${ICON.check}</span><span class="text">${esc(t.text)}</span></li>`;
+const taskHTML = t => `<li class="task tap${t.done ? ' done' : ''}" data-id="${esc(t.id)}" role="checkbox" aria-checked="${!!t.done}" tabindex="0"><span class="check">${ICON.check}</span><span class="text">${esc(t.text)}</span>${timeOf(t) ? `<time>${esc(timeOf(t))}</time>` : ''}</li>`;
 
 // Unfinished tasks from the last week, and yesterday's unticked daily habits.
 function leftovers() {
   const t = today(), y = dayKey(addDays(t, -1)), from = dayKey(addDays(t, -7)), now = dayKey(t);
   if (store.get('home.leftovers', '') === now) return null;
-  const tasks = S.tasks.filter(x => !x.done && x.day >= from && x.day < now).sort((a, b) => b.day.localeCompare(a.day) || a.position - b.position);
+  const tasks = [...S.tasks.filter(x => !x.done && x.day >= from && x.day < now), ...missedRepeats()].sort((a, b) => b.day.localeCompare(a.day) || a.position - b.position);
   const habits = S.habits.filter(h => !weekly(h) && !ticked(h, y));
   return tasks.length || habits.length ? { tasks, habits, y } : null;
 }
@@ -70,9 +78,12 @@ function leftoversHTML(l) {
 // The two things worth knowing at a glance: what's next, and what's left to spend.
 function glanceHTML() {
   const now = new Date(), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const evs = X.day === dayKey(now) ? X.events : [], m = moneyGlance();
-  const next = evs.find(e => e.time && e.time >= hm) || evs.find(e => !e.time); // all-day: a run, a trip
+  const evs = X.day === dayKey(now) ? X.events : [], late = now.getHours() >= 21 || now.getHours() < 4;
+  const first = l => l.find(e => e.time) || l[0], timed = evs.find(e => e.time && e.time >= hm);
+  const next = timed || (late ? null : evs.find(e => !e.time)); // all-day: a run, a trip
+  const tom = addDays(today(), 1), morning = late && first(X.ahead[dayKey(tom)] || []), m = !late && moneyGlance(); // money can wait until morning
   return (next ? `<button class="pill" data-go="events">${next.time ? `<b>${next.time}</b>` : ''}<span>${esc(next.title)}</span></button>` : '') +
+    (morning ? `<button class="pill" data-go="tomorrow"><b>${fmt(tom, { weekday: 'short' })}${morning.time ? ' ' + morning.time : ''}</b><span>${esc(morning.title)}</span></button>` : '') +
     (m ? `<button class="pill" data-go="money">${m[0] ? `<b>${m[0]}</b>` : ''}<span>${m[1]}</span></button>` : '');
 }
 function drawGlance() { const g = $('.glance', panes[1]), h = glanceHTML(); if (g && g.innerHTML !== h) g.innerHTML = h; }
@@ -81,16 +92,16 @@ function renderPane(pane, d) {
   const k = dayKey(d), n = diffDays(d, today()), isToday = n === 0;
   const title = { 0: 'Today', 1: 'Tomorrow', '-1': 'Yesterday' }[n] || fmt(d, { weekday: 'long' });
   const keep = pane.dataset.key === k && $('.scroll', pane), top = keep ? keep.scrollTop : 0;
-  const l = isToday && S.ready && leftovers();
+  const l = isToday && S.ready && leftovers(), events = isToday ? X.events : n > 0 && X.ahead[k] || [], warn = isToday && warningNow();
   pane.dataset.key = k;
   pane.innerHTML = '<div class="scroll">' +
-    `<header class="head"><div><p>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}${isToday && X.weather ? ` · ${esc(X.weather)}` : ''}</p><h1>${title}</h1></div>${RING}</header>` +
+    `<header class="head"><div><p>${fmt(d, { weekday: 'short', day: 'numeric', month: 'short' })}${isToday && X.weather ? ` · ${esc(X.weather)}` : ''}${warn ? ` · <b>${esc(warn)}</b>` : ''}</p><h1>${title}</h1></div>${RING}</header>` +
     (isToday ? `<div class="glance">${glanceHTML()}</div>` : '') +
     (l ? leftoversHTML(l) : '') +
     (n <= 0 ? `<div class="tiles" style="--cols:${tileCols(S.habits.length)}">${S.habits.map(h => tileHTML(h, k)).join('')}</div>` : '') +
     `<ul class="tasks">${tasksOf(k).map(taskHTML).join('')}</ul>` +
     `<label class="add"><span class="plus">${ICON.plus}</span><input placeholder="Add" aria-label="Add a task" autocomplete="off" autocapitalize="sentences" enterkeyhint="enter"></label>` +
-    (isToday && X.events.length ? `<div class="card events">${X.events.map(e => `<div><b>${e.time || '•'}</b><span>${esc(e.title)}</span></div>`).join('')}</div>` : '') +
+    (events.length ? `<div class="card events">${events.map(e => `<div><b>${e.time || '•'}</b><span>${esc(e.title)}</span></div>`).join('')}</div>` : '') +
     (isToday && X.record ? recordHTML(X.record) : '') +
     '</div>';
   $('.scroll', pane).scrollTop = top;
@@ -227,7 +238,7 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- Actions ---------- */
-const taskOf = node => S.tasks.find(t => t.id === node.dataset.id);
+const taskOf = node => findTask(node.dataset.id);
 function pop(node, on) {
   node.setAttribute('aria-checked', String(on));
   node.classList.remove('just-done');
@@ -263,11 +274,17 @@ function longPress(node) {
   if (node.dataset.h) { haptic(); held = true; openHabit(node.dataset.h); return; }
   const t = taskOf(node), k = node.closest('.pane').dataset.key;
   if (!t) return;
-  const past = k < dayKey(today()), dest = past ? today() : addDays(fromKey(k), 1);
+  const rule = ruleOf(t), past = k < dayKey(today()), dest = past ? today() : addDays(fromKey(k), 1);
   openMenu(node, [
-    ['Edit', ICON.pencil, () => editInline($('.text', node), v => commit({ t: 'task', row: taskRow(taskOf(node), { text: v }) }))],
+    ['Edit', ICON.pencil, () => editInline($('.text', node), v => {
+      const x = taskOf(node), r = ruleOf(x);
+      if (r) { const { id, ...o } = r; saveRule(id, { ...o, text: v }); }
+      if (!r || S.tasks.some(y => y.id === x.id)) commit({ t: 'task', row: taskRow(x, { text: v }) });
+      redrawOthers(node.closest('.pane'));
+    })],
+    ...(t.id.startsWith('td-') ? [] : [['Repeat', ICON.repeat, () => openRepeat(taskOf(node))]]), // those belong to a list
     [past ? 'Move to today' : k === dayKey(today()) ? 'Move to tomorrow' : 'Move to next day', ICON.next, () => { moveTask(t, dayKey(dest)); renderToday(); }],
-    ['Delete', ICON.trash, () => { dropTask(t); renderToday(); }, true],
+    [rule ? 'Skip' : 'Delete', ICON.trash, () => { dropTask(t); renderToday(); }, true],
   ]);
 }
 
@@ -295,6 +312,7 @@ track.addEventListener('click', e => {
   if (go) {
     haptic();
     if (go.dataset.go === 'record') { openPlayer(X.record); return; }
+    if (go.dataset.go === 'tomorrow') { goDay(1); return; }
     if (go.dataset.go === 'money') { openMoneyMonth(); return; }
     $('.events', go.closest('.pane')).scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
