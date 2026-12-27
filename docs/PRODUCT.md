@@ -17,6 +17,7 @@ The one place to look each day. It replaced several overlapping apps, so its job
 ## Today, top to bottom
 Date and weather · glance (next event, money per day) · Catch up · habits · tasks · calendar · record of the day.
 
+- **Record of the day** is one that still misses its genre or notes on Discogs and has a song that plays. Fill it in while listening; it is saved to Discogs. Nothing left to fill in, no record.
 - **Weather warns** only when it changes plans: rain or snow on the way today, or a hard frost tonight.
 - **From 21:00** the glance shows tomorrow's first event instead of money.
 - **The calendar** also shows on the coming seven days.

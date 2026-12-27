@@ -108,7 +108,11 @@ async function flush() {
       const op = queue[0];
       try { await db.send(op); } catch (e) {
         // Rejected for good: drop it, so it can't block the rest. Anything else waits for a retry.
-        if (!(e.status >= 400 && e.status < 500) || [401, 408, 429].includes(e.status)) break;
+        if (!(e.status >= 400 && e.status < 500) || [401, 408, 429].includes(e.status)) {
+          // Discogs being away must not hold up the rest: its changes go to the back.
+          if (op.t === 'tag' && queue.some(q => q.t !== 'tag')) { queue.push(queue.shift()); store.set(QUEUE, queue); continue; }
+          break;
+        }
         console.error('Rejected', op, e);
         toast("One change couldn't be saved");
       }

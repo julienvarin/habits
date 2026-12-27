@@ -17,5 +17,5 @@ Read before changing things: `docs/PRODUCT.md` (what belongs in it), `docs/DESIG
 - `player.js`: plays the record of the day in a YouTube frame, big or as a small bar.
 - `extras.js`: weather, calendar, record of the day. Each one is simply absent if it can't load.
 - `supabase.js`: sign-in and database calls. Tasks live in the `fortoday` schema, which was created by the `for-today` repo and is not in `schema.sql`; the rest is in `public`.
-- `supabase/functions/`: `morning` (calendar, record of the day), `reminder` (23:00 push). `widget/`: the iPhone widget, reads the same tables.
+- `supabase/functions/`: `morning` (calendar, record of the day and tagging it on Discogs; `record.js` holds the logic and runs in `verify`), `reminder` (23:00 push). `widget/`: the iPhone widget, reads the same tables.
 - Scripts are plain globals loaded in order by `index.html`; a new file must be added there.

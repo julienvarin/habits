@@ -25,6 +25,51 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   check('The website gets no private key', names.join() === 'SUPABASE_ANON_KEY,SUPABASE_URL', names);
 }
 
+// The record of the day, picked and tagged on an invented collection.
+async function records() {
+  const { pickRecord, tagRecord } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'supabase/functions/morning/record.js'), 'utf8')));
+  const fields = [{ id: 1, name: 'Media Condition', type: 'dropdown', options: ['Mint'] }, { id: 3, name: 'Notes', type: 'textarea' }, { id: 5, name: 'My genre', type: 'dropdown', options: ['House', 'Dub'] }];
+  const rec = (id, genre, note) => ({ instance_id: 1000 + id, folder_id: 2, basic_information: { id, title: 'R' + id, artists: [{ name: 'Someone (3)' }] }, notes: [{ field_id: 1, value: 'Mint' }, ...(genre ? [{ field_id: 5, value: genre }] : []), ...(note ? [{ field_id: 3, value: note }] : [])] });
+  // 1, 2: both filled in. 3: no video. 4: its only video is gone. 5: no notes. 6: no genre. 7: neither.
+  const all = [rec(1, 'House', 'x'), rec(2, 'Dub', 'y'), rec(3), rec(4), rec(5, 'Dub'), rec(6, '', 'Good'), rec(7, '', ' ')], per = 3;
+  const video = id => ({ uri: 'https://www.youtube.com/watch?v=' + String(id).padStart(11, id === 4 ? 'g' : 'v'), title: 'Someone - Song' });
+  const world = (list, f = fields) => ({ mine: '/me', gone: async id => id.startsWith('g'), get: async p => {
+    if (p === '/me/fields') return { fields: f };
+    const r = p.match(/^\/releases\/(\d+)$/); if (r) return { tracklist: [{ position: 'A1', title: 'Song' }, { position: 'A2', title: 'Other' }], videos: +r[1] === 3 ? [] : [video(+r[1])] };
+    const n = +new URL('http://x' + p).searchParams.get('page'); return { pagination: { pages: Math.ceil(list.length / per) }, releases: list.slice((n - 1) * per, n * per) };
+  } });
+  const got = {};
+  for (let seed = 20270101; seed < 20270161; seed++) { const r = await pickRecord({ ...world(all), seed }); got[r.title] = r; }
+  check('Record: only ones with something to fill in and something to play', Object.keys(got).sort().join() === 'R5,R6,R7', Object.keys(got));
+  const ask = r => got[r].missing.map(f => f.name + ':' + f.options.join('/')).join(' ');
+  check('Record: asks only for what is missing', ask('R5') === 'Notes:' && ask('R6') === 'My genre:House/Dub' && ask('R7') === 'My genre:House/Dub Notes:', [ask('R5'), ask('R6'), ask('R7')]);
+  check('Record: shows what is there, never the condition', got.R6.notes.map(n => n.value).join() === 'Good' && got.R5.notes.map(n => n.value).join() === 'Dub' && !got.R7.notes.length);
+  const twice = await Promise.all([1, 2].map(() => pickRecord({ ...world(all), seed: 20270105 })));
+  check('Record: the same all day', twice[0].title === twice[1].title);
+  check('Record: none left to tag gives none', !(await pickRecord({ ...world(all.slice(0, 4)), seed: 1 })).title);
+  const typed = await pickRecord({ ...world([rec(1, 'Dub', 'x'), rec(2, 'Dub', 'y'), rec(6, '', 'z')], fields.map(f => f.id === 5 ? { ...f, type: 'textarea', options: undefined } : f)), seed: 1 });
+  const often = await pickRecord({ ...world([rec(1, 'Dub', 'Warm-up'), rec(2, 'Dub', 'Warm-up'), rec(5, 'Dub')]), seed: 1 });
+  check('Record: notes used more than once can be picked', often.missing[0].options.join() === 'Warm-up' && often.missing[0].free);
+  check('Record: a typed genre offers the ones already used', typed.missing[0].options.join() === 'Dub' && typed.missing[0].free === true);
+
+  const at = { folder: 2, release: 6, instance: 1006, field: 5, value: 'Dub' };
+  const discogs = ({ status = 204, onlyQuery = false, deaf = false } = {}) => { let v = ''; const log = []; return { log, mine: '/me', call: async (p, o) => {
+    log.push(p);
+    if (!o.method) return { ok: true, json: async () => ({ releases: [{ instance_id: 9, notes: [{ field_id: 5, value: 'No' }] }, { instance_id: 1006, notes: [{ field_id: 5, value: v }] }] }) };
+    const q = new URL('http://x' + p).searchParams.get('value');
+    if (status < 300 && !deaf) v = onlyQuery ? q || '' : JSON.parse(o.body).value;
+    return { ok: status < 300, status };
+  } }; };
+  const send = async (o, body = at) => { const d = discogs(o); return [await tagRecord({ ...d, body }), d.log]; };
+  const [ok, log] = await send();
+  check('Tag: written to the right place, and read back', ok === 200 && log[0] === '/me/folders/2/releases/6/instances/1006/fields/5' && log.length === 2, log);
+  check('Tag: also when Discogs reads it from the address', (await send({ onlyQuery: true }))[0] === 200);
+  check('Tag: not saved is never called saved', (await send({ deaf: true }))[0] === 422);
+  check('Tag: busy means later, refused means no', (await send({ status: 429 }))[0] === 503 && (await send({ status: 500 }))[0] === 503 && (await send({ status: 403 }))[0] === 422);
+  const odd = await Promise.all([{ ...at, folder: '../..' }, { ...at, field: 0 }, { ...at, value: null }, { ...at, value: 'x'.repeat(2001) }, null].map(b => send({}, b)));
+  check('Tag: odd requests never reach Discogs', odd.every(([s, l]) => s === 400 && !l.length));
+}
+
 {
   // Months end on the day the salary comes in.
   const E = require(path.join(ROOT, 'money-engine.js'));
@@ -59,6 +104,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
 }
 
 (async () => {
+  await records();
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const home = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch();
@@ -72,7 +118,8 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
       const q = r.request(), u = new URL(q.url());
       if (net.down) return r.abort('internetdisconnected');
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } });
-      if (u.searchParams.get('source') === 'record') return json(r, d.record);
+      if (u.searchParams.get('source') === 'record') { net.picked = (net.picked || 0) + 1; return json(r, d.record); }
+      if (u.searchParams.get('source') === 'tag') { writes.push({ table: 'discogs', method: q.method(), body: q.postDataJSON() }); return json(r, {}, net.discogs || 200); }
       if (u.origin === 'https://www.youtube.com') return r.fulfill({ contentType: 'text/html', body: fake.youtube });
       if (u.pathname.endsWith('/functions/v1/morning')) return r.fulfill({ status: 200, contentType: 'text/calendar', headers: { 'Access-Control-Allow-Origin': '*' }, body: d.ical });
       if (u.hostname.startsWith('geocoding')) return json(r, { results: [{ latitude: 52.5, longitude: 13.4 }] });
@@ -259,6 +306,42 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
     await none.ctx.close();
   });
 
+  // --- Filling in what Discogs doesn't know yet
+  groups.push(async () => {
+    const genre = { id: 5, name: 'My genre', text: false, free: false, options: ['Deep <i>house</i>', 'Dub', 'Techno'] }, notes = { id: 3, name: 'Notes', text: true, free: true, options: [] };
+    const a = await open({ data: { record: { ...fake.record, notes: [], missing: [genre, notes] } } }), { page, pane } = a, P = page.locator('#player'), asked = a.net.picked, tags = () => a.writes.filter(w => w.table === 'discogs').map(w => w.body);
+    await pane.locator('.record').tap(); await page.waitForTimeout(700);
+    check('Both missing fields can be filled in, with their choices', await P.locator('.tag').count() === 2 && (await P.locator('.tag .chip').allInnerTexts()).join('|') === 'Deep <i>house</i>|Dub|Techno' && await P.locator('textarea').count() === 1);
+    await P.locator('.chip', { hasText: 'Dub' }).tap(); await P.locator('.chip', { hasText: 'Techno' }).tap(); await page.waitForTimeout(400);
+    check('A choice goes to Discogs', JSON.stringify(tags().at(-1)) === JSON.stringify({ folder: 1, release: 1, instance: 77, field: 5, value: 'Techno' }) && await P.locator('.chip[aria-pressed=true]').innerText() === 'Techno', tags());
+    await shot(page, 'player-tag');
+    await P.locator('textarea').fill('A2 <b>rolls</b>\nwarm-up'); a.net.discogs = 503;
+    await P.locator('.down').tap(); await page.waitForTimeout(400);
+    check('Making it small saves the note being written', tags().at(-1).field === 3 && tags().at(-1).value === 'A2 <b>rolls</b>\nwarm-up', tags());
+    check('and Today shows it', /A2 <b>rolls<\/b>/.test(await pane.locator('.record').innerText()), await pane.locator('.record').innerText());
+    await pane.locator('.tile').first().tap(); await page.waitForTimeout(500);
+    check('Discogs being away holds up nothing else', wrote(a, 'entries', () => true) && await page.evaluate(() => queue.length === 1 && queue[0].t === 'tag'));
+    a.net.discogs = 200; await page.evaluate(() => flush()); await page.waitForTimeout(400);
+    check('and it is sent later', await page.evaluate(() => queue.length === 0));
+    await page.reload(); await page.waitForTimeout(1200); await pane.locator('.record').tap(); await page.waitForTimeout(500);
+    check('It is still filled in after a restart, and can be changed', await P.locator('.chip[aria-pressed=true]').innerText() === 'Techno' && /rolls/.test(await P.locator('textarea').inputValue()) && a.net.picked === asked, [asked, a.net.picked]);
+    check('No errors when tagging', !a.errors.length, a.errors);
+    await a.ctx.close();
+
+    const s = await open({ width: 320, height: 568, scheme: 'dark', prefs: { size: 3 }, data: { record: { ...fake.record, notes: [fake.record.notes[1]], missing: [{ ...genre, free: true, options: ['Dub', 'A very long genre name that goes on and on and on'] }] } } });
+    await s.pane.locator('.record').tap(); await s.page.waitForTimeout(500);
+    check('Only the missing field is asked, the notes show', await s.page.locator('#player .tag').count() === 1 && /B1 is the one/.test(await s.page.locator('#player .note').innerText()));
+    check('Tagging fits a small screen', await s.page.evaluate(() => [...document.querySelectorAll('#player .more *')].every(n => n.getBoundingClientRect().right <= innerWidth + 1)));
+    await s.page.locator('#player .tag').evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'player-tag-small');
+    await s.ctx.close();
+    const early = await open({ data: { record: { ...fake.record, missing: undefined } } }); early.d.record = { ...fake.record, missing: [genre] };
+    await early.page.evaluate(() => loadExtras()); await early.page.waitForTimeout(300);
+    check('A record from before the update is asked for again', await early.page.evaluate(() => X.record.missing?.length) === 1); await early.ctx.close();
+    const none = await open({ data: { record: {} } }), once = none.net.picked;
+    check('Everything tagged: no record, and no asking again', await none.pane.locator('.record').count() === 0 && await none.page.evaluate(() => loadExtras()).then(() => none.net.picked === once) && !none.errors.length, [once, none.net.picked]);
+    await none.ctx.close();
+  });
+
   // --- Nine habits: three by three
   groups.push(async () => {
     const nine = [...fake.habits, { ...fake.habits[0], id: '00000000-0000-4000-8000-000000000009', name: 'Stretch', sort_order: 9 }];
@@ -418,7 +501,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   // --- A new version, and what an old one left behind
   groups.push(async () => {
     const a = await open(), { page } = a;
-    await page.evaluate(() => { const x = JSON.parse(localStorage.getItem('home.extras.v1')); delete x.record.tracks; delete x.record.notes; localStorage.setItem('home.extras.v1', JSON.stringify(x)); });
+    await page.evaluate(() => { const x = JSON.parse(localStorage.getItem('home.extras.v1')); delete x.picked; delete x.record.tracks; delete x.record.notes; localStorage.setItem('home.extras.v1', JSON.stringify(x)); });
     await page.reload(); await page.waitForTimeout(900);
     check('A record saved by an old version is loaded again at once', /B1 is the one/.test(await a.pane.locator('.record').innerText()));
     await page.evaluate(() => { localStorage.setItem('home.extras.v1', JSON.stringify({ day: X.day, weather: null, events: [], record: null, at: Date.now() })); });
@@ -525,6 +608,7 @@ const check = (name, ok, got) => { ran++; if (!ok) failed++; console.log(`${ok ?
   });
 
   if (process.argv[3]) groups.splice(0, groups.length, ...groups.filter(g => String(g).includes(process.argv[3])));
+  check('There is something to run', groups.length > 0);
   // A few at a time, so a small machine keeps up.
   await Promise.all([1, 2, 3, 4].map(async () => { while (groups.length) await groups.shift()(); }));
   await browser.close(); server.close();

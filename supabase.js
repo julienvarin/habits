@@ -141,6 +141,12 @@
   const upsert = (path, body, schema) => req(path, { method: "POST", body, schema, prefer: "return=minimal,resolution=merge-duplicates" });
   const del = path => req(path, { method: "DELETE" });
 
+  // A field of a record in the Discogs collection; the `morning` function holds the key.
+  async function tag({ at, field, value }) {
+    const res = await fetch(URL + "/functions/v1/morning?source=tag", { method: "POST", headers: { ...(await window.auth.headers()), "Content-Type": "application/json" }, body: JSON.stringify({ ...at, field, value }) });
+    if (!res.ok) throw Object.assign(new Error("Discogs: HTTP " + res.status), { status: res.status });
+  }
+
   window.db = {
     async load() {
       const [habits, entries, todos, tasks, repeats] = await Promise.all([
@@ -165,6 +171,7 @@
         case "todoDel":  return del("/todos?id=eq." + id(op.id));
         case "habit":    return upsert("/habits", op.row);
         case "repeat":   return upsert("/prefs?on_conflict=key", { key: "repeat:" + op.id, value: op.v && JSON.stringify(op.v) });
+        case "tag":      return tag(op);
         case "money":    return upsert("/money", { key: op.k, value: op.v, updated_at: new Date().toISOString() });
       }
     },

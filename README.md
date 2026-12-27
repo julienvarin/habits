@@ -5,7 +5,7 @@ Habits, to-dos, lists and money in one home-screen app. Vanilla HTML/CSS/JS + Su
 - **Today:** habits, tasks, calendar, weather, record of the day. Swipe between days, hold a task to edit it.
 - **Lists:** everything else. The sun sends an item to Today.
 - **Money:** this month, savings, categories, and N26 CSV import.
-- **Record of the day:** a random record from the Discogs collection, playable, with the owner's notes.
+- **Record of the day:** a random playable record from the Discogs collection that still misses its genre or notes; what you fill in is saved to Discogs.
 
 Changes are applied locally first and sent when online (`core.js`). Bank data and
 the personal sorting rules live only in the private `money` table; this repo is

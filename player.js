@@ -8,10 +8,13 @@ const P = { rec: null, at: -1, on: false, frame: null, hello: 0 };
 const PLAY = svg('<path d="M7 4.5v15l12-7.5z"/>'), PAUSE = svg('<path d="M8 5v14M16 5v14"/>');
 
 // "Notes" is the free text; other fields (a genre, a tag) are short.
-const noteText = r => (r.notes || []).filter(n => /^notes?$/i.test(n.name)).map(n => n.value).join('\n').trim();
-const noteTags = r => (r.notes || []).filter(n => !/^notes?$/i.test(n.name)).map(n => n.value);
+const isText = n => n.text ?? /^notes?$/i.test(n.name);
+const noteText = r => r.notes.filter(isText).map(n => n.value).join('\n').trim();
+const noteTags = r => r.notes.filter(n => !isText(n)).map(n => n.value);
+// With what was filled in here today.
+const tagged = r => ({ ...r, notes: [...(r.notes || []), ...(r.missing || []).filter(f => f.value)] });
 function recordHTML(r) {
-  const note = noteText(r) || noteTags(r).join(' · ');
+  const all = tagged(r), note = noteText(all) || noteTags(all).join(' · ');
   return `<button class="card record" data-go="record"><img src="${esc(r.cover)}" alt=""><span><b>${esc(r.title)}</b>${esc(r.artist)}${note ? `<em>${esc(note)}</em>` : ''}</span>${(r.tracks || []).some(t => t.yt) ? PLAY : ''}</button>`;
 }
 
@@ -70,18 +73,38 @@ function shape(name) {
   document.body.classList.toggle('has-player', name === 'mini');
   $('#app').inert = full;
 }
+// What Discogs doesn't know yet: pick or write it while listening. `r` is the record itself, so it stays filled in.
+function missingCard(r, f) {
+  const save = v => {
+    if (v === (f.value || '')) return;
+    f.value = v;
+    if (r === X.record) store.set('home.extras.v1', X);
+    commit({ t: 'tag', id: `${r.at.instance}-${f.id}`, at: r.at, field: f.id, value: v });
+    refresh();
+  };
+  const input = f.free && el('textarea', { rows: 1, 'aria-label': f.name, placeholder: 'Write', autocapitalize: 'sentences', maxlength: 2000, oninput: () => fit(), onchange: () => { save(input.value.trim()); mark(); } });
+  const fit = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; };
+  const chips = f.options.map(o => el('button', { class: 'chip', onclick: () => { haptic(); save(o); if (input) { input.value = o; fit(); } mark(); } }, o));
+  const mark = () => chips.forEach((c, i) => c.setAttribute('aria-pressed', String(f.options[i] === f.value)));
+  if (input) input.value = f.value || '';
+  mark();
+  return el('div', { class: 'card tag' }, el('h2', null, f.name), chips.length > 0 && el('div', { class: 'chips' }, chips), input);
+}
+// Leaving a text field is what saves it.
+const leaveField = () => { if (playerEl.contains(document.activeElement)) document.activeElement.blur(); };
 function stopPlayer() {
+  leaveField();
   clearInterval(P.hello);
   Object.assign(P, { rec: null, at: -1, on: false, frame: null, state: undefined });
   shape(''); playerEl.replaceChildren();
 }
 // Down to a small bar while it plays; gone if nothing is.
-function foldPlayer() { if (P.on) { shape('mini'); playerEl.scrollTop = 0; } else stopPlayer(); }
+function foldPlayer() { leaveField(); if (P.on) { shape('mini'); playerEl.scrollTop = 0; } else stopPlayer(); }
 function openPlayer(r) {
   if (P.rec && P.rec.url === r.url) { shape('full'); return; }
   stopPlayer();
   P.rec = { ...r, tracks: r.tracks || [] };
-  const note = noteText(r), tags = noteTags(r), first = P.rec.tracks.findIndex(t => t.yt);
+  const known = { notes: r.notes || [] }, note = noteText(known), tags = noteTags(known), first = P.rec.tracks.findIndex(t => t.yt);
   playerEl.replaceChildren(
     el('div', { class: 'strip' },
       el('button', { class: 'round down', 'aria-label': 'Make small', html: svg('<path d="M5 9l7 7 7-7"/>'), onclick: () => { haptic(); foldPlayer(); } }),
@@ -92,6 +115,7 @@ function openPlayer(r) {
     el('div', { class: 'screen', hidden: first < 0 }),
     el('div', { class: 'more' },
       el('div', { class: 'title' }, el('h2', null, r.title), el('p', null, r.artist)),
+      (r.missing || []).map(f => missingCard(r, f)),
       (note || tags.length > 0) && el('div', { class: 'card' }, tags.length > 0 && el('div', { class: 'chips' }, tags.map(t => el('span', { class: 'chip' }, t))), note && el('p', { class: 'note' }, note)),
       P.rec.tracks.length > 0 && el('div', { class: 'card items' }, P.rec.tracks.map((t, i) => el('button', { class: 'song', disabled: !t.yt, onclick: () => { haptic(); playAt(i); } }, el('small', null, t.pos), el('span', null, t.title)))),
       el('a', { class: 'btn wide out', href: r.url, target: '_blank', rel: 'noopener' }, 'Discogs')));

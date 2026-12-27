@@ -3,7 +3,7 @@
  * Each is cached for the day and simply absent when it can't load. */
 
 const X = Object.assign({ day: '', weather: null, warn: null, events: [], ahead: {}, record: null, at: 0 }, store.get('home.extras.v1', {}));
-const getJSON = async (url, opts) => { const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+const getJSON = async (url, opts, ms = 12000) => { const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
 
 // WMO weather codes → icon.
 const sky = (c, day) => c === 0 ? (day ? '☀️' : '🌙') : c <= 2 ? (day ? '🌤️' : '☁️') : c === 3 ? '☁️' : c <= 48 ? '🌫️' : c <= 57 ? '🌦️' : c <= 67 ? '🌧️' : c <= 77 ? '❄️' : c <= 82 ? '🌧️' : c <= 86 ? '🌨️' : '⛈️';
@@ -103,20 +103,30 @@ async function loadCalendar() {
 }
 
 /* ---------- Record of the day (Discogs, through the `morning` function) ---------- */
-async function loadRecord() {
-  if (X.record && X.record.tracks) return;
-  const d = today(), seed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-  const r = await getJSON(`${window.SUPABASE_URL}/functions/v1/morning?source=record&seed=${seed}`, { headers: await auth.headers() });
-  if (r.title) X.record = r;
+let picking = null; // it can take a while: never ask twice at once
+const loadRecord = () => picking = picking || pickRecord().finally(() => { picking = null; });
+async function pickRecord() {
+  const d = today(), k = dayKey(d);
+  if (X.picked === k) return;
+  const seed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  const r = await getJSON(`${window.SUPABASE_URL}/functions/v1/morning?source=record&seed=${seed}`, { headers: await auth.headers() }, 40000); // it may have to try a few
+  if (k !== X.day) return;
+  X.record = r.title ? r : null; // none: everything is tagged
+  if (!r.title || r.missing) X.picked = k; // else the function is still the old one: ask again next time
 }
 
 async function loadExtras(force) {
   const day = dayKey(today());
   if (X.day !== day) Object.assign(X, { day, warn: null, events: X.ahead[day] || [], record: null, at: 0 });
-  const old = !X.record || !X.record.tracks || !X.ahead[day]; // cut off last time, or saved by a version that couldn't play it
+  const old = X.picked !== day || !X.ahead[day]; // cut off last time, or saved by an older version
   if (!force && !old && Date.now() - X.at < 15 * 60e3) return;
   X.at = Date.now();
-  const done = await Promise.allSettled([loadWeather(), loadCalendar(), loadRecord()]);
+  const quick = [loadWeather(), loadCalendar()], record = loadRecord();
+  record.catch(() => {});
+  await Promise.allSettled(quick); // these don't wait for the record
+  store.set('home.extras.v1', X);
+  if (view === 'today') refresh();
+  const done = await Promise.allSettled([...quick, record]);
   if (done.some(r => r.status === 'rejected')) X.at = 0; // offline, or the page was closed: try again next time
   store.set('home.extras.v1', X);
   if (view === 'today') refresh();

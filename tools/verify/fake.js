@@ -31,7 +31,7 @@ const ical = ['BEGIN:VCALENDAR',
   'END:VCALENDAR'].join('\r\n');
 
 const record = { artist: 'Example Artist', title: 'Example Record', cover: '', url: 'https://www.discogs.com/release/1',
-  notes: [{ name: 'Genre', value: 'Deep <b>house</b>' }, { name: 'Notes', value: 'B1 is the one\nPlay it late' }],
+  at: { folder: 1, release: 1, instance: 77 }, missing: [], notes: [{ name: 'Genre', value: 'Deep <b>house</b>' }, { name: 'Notes', value: 'B1 is the one\nPlay it late' }],
   tracks: [{ pos: 'A1', title: 'First Song', yt: 'aaaaaaaaaaa' }, { pos: 'A2', title: 'Not Online', yt: '' }, { pos: 'B1', title: 'Second Song', yt: 'bbbbbbbbbbb' }] };
 // Stands in for YouTube's player: same messages, no sound.
 const youtube = `<body style="margin:0;background:#345"><script>

@@ -12,6 +12,7 @@ One person uses this. The code and the website are public; the data is not.
 ## So
 - A new table gets RLS **and** the owner policy in the same change (add it to both lists in `schema.sql`).
 - A secret goes in a Supabase function's secrets, and the function checks `isOwner` before answering.
+- The Discogs token can change the collection. The browser only sends which field and what value; `morning` does the writing.
 - `esc()` on every value put into an HTML string; otherwise use `el()`.
 - YouTube runs only inside its own frame. Never load its script on the page: it could read the sign-in.
 - `reminder` accepts unsigned calls on purpose: it can send at most one fixed reminder a day.
