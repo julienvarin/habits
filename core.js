@@ -115,6 +115,7 @@ async function flush() {
         }
         console.error('Rejected', op, e);
         toast("One change couldn't be saved");
+        dispatchEvent(new CustomEvent('home:refused', { detail: op }));
       }
       queue.shift(); sent++;
       store.set(QUEUE, queue);

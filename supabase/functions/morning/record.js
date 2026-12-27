@@ -16,11 +16,21 @@ export function songs(rel) {
   return [...tracks, ...videos.filter(v => !v.used).map(v => ({ pos: '', title: v.title, yt: v.yt }))];
 }
 
+const SALE = /\b(sale|sell|selling)\b/i;
+// The owner's own "for sale" field, if there is one, as a switch; with more than two choices it stays a list.
+// Only a mark in the collection: nothing is ever put on the market from here.
+export function forSale(fields) {
+  const f = fields.find(f => SALE.test(f.name));
+  if (!f) return null;
+  const o = f.options || [], no = o.find(v => /^(no|not|non|nein|n|false|keep|keeping)\b/i.test(v)) || '', yes = o.filter(v => v !== no);
+  return yes.length > 1 ? { ...f, kind: 'list' } : { ...f, kind: 'switch', on: yes[0] || 'Yes', off: no };
+}
+
 // The two fields worth filling in, whatever the owner called them exactly.
 export function wanted(fields) {
   const grading = f => /condition/i.test(f.name);
   const notes = fields.find(f => /^notes?$/i.test(f.name.trim())) || fields.find(f => /note|comment/i.test(f.name) && !grading(f));
-  const genre = fields.find(f => /genre|style/i.test(f.name)) || fields.find(f => f.type === 'dropdown' && !grading(f) && f !== notes);
+  const genre = fields.find(f => /genre|style/i.test(f.name)) || fields.find(f => f.type === 'dropdown' && !grading(f) && f !== notes && !SALE.test(f.name));
   return [genre && { ...genre, kind: 'genre' }, notes && { ...notes, kind: 'notes' }].filter(Boolean);
 }
 const valueOf = (item, id) => ((item.notes || []).find(n => n.field_id === id)?.value || '').trim();
@@ -44,7 +54,7 @@ function dealer(seed) {
 export async function pickRecord({ get, gone, mine, seed, until = Infinity }) {
   const page = n => get(`${mine}/folders/0/releases?per_page=100&sort=added&sort_order=asc&page=${n}`);
   const [first, { fields }] = await Promise.all([page(1), get(`${mine}/fields`)]);
-  const want = wanted(fields), deal = dealer(seed), seen = [];
+  const want = wanted(fields), sale = forSale(fields), deal = dealer(seed), seen = [];
   if (!want.length) return {};
   for (const n of deal(Array.from({ length: first.pagination.pages || 1 }, (_, i) => i + 1))) {
     const items = (n === 1 ? first : await page(n)).releases;
@@ -54,14 +64,16 @@ export async function pickRecord({ get, gone, mine, seed, until = Infinity }) {
       const rel = item.basic_information, tracks = songs(await get(`/releases/${Number(rel.id)}`));
       await Promise.all(tracks.filter(t => t.yt).map(async t => { if (await gone(t.yt)) t.yt = ''; }));
       if (!tracks.some(t => t.yt)) continue;
-      const known = fields.filter(f => valueOf(item, f.id) && !/condition/i.test(f.name));
+      const others = fields.filter(f => valueOf(item, f.id) && !/condition/i.test(f.name) && ![...want, sale].some(w => w && w.id === f.id));
       return {
         artist: rel.artists.map(a => a.name.replace(/\s*\(\d+\)$/, '')).join(', '),
         title: rel.title,
         cover: rel.cover_image || rel.thumb || '',
         url: `https://www.discogs.com/release/${Number(rel.id)}`,
-        notes: known.map(f => ({ name: f.name, value: valueOf(item, f.id), text: want.some(w => w.id === f.id && w.kind === 'notes') })),
-        missing: want.filter(f => !valueOf(item, f.id)).map(f => ({ id: f.id, name: f.name, text: f.kind === 'notes', free: f.type !== 'dropdown', options: choices(f, seen) })),
+        notes: others.map(f => ({ name: f.name, value: valueOf(item, f.id), text: false })),
+        // The empty ones first: those are what this record was picked for.
+        fields: want.map(f => ({ id: f.id, name: f.name, value: valueOf(item, f.id), text: f.kind === 'notes', free: f.type !== 'dropdown', options: choices(f, seen) })).sort((a, b) => !!a.value - !!b.value)
+          .concat(sale ? [{ id: sale.id, name: sale.name, value: valueOf(item, sale.id), text: false, free: false, options: sale.options || [], ...(sale.kind === 'switch' ? { on: sale.on, off: sale.off } : {}) }] : []),
         at: { folder: item.folder_id, release: rel.id, instance: item.instance_id },
         tracks: tracks.filter(t => t.pos || t.yt),
       };

@@ -41,16 +41,20 @@ async function records() {
   const got = {};
   for (let seed = 20270101; seed < 20270161; seed++) { const r = await pickRecord({ ...world(all), seed }); got[r.title] = r; }
   check('Record: only ones with something to fill in and something to play', Object.keys(got).sort().join() === 'R5,R6,R7', Object.keys(got));
-  const ask = r => got[r].missing.map(f => f.name + ':' + f.options.join('/')).join(' ');
+  const ask = r => got[r].fields.filter(f => !f.value).map(f => f.name + ':' + f.options.join('/')).join(' ');
   check('Record: asks only for what is missing', ask('R5') === 'Notes:' && ask('R6') === 'My genre:House/Dub' && ask('R7') === 'My genre:House/Dub Notes:', [ask('R5'), ask('R6'), ask('R7')]);
-  check('Record: shows what is there, never the condition', got.R6.notes.map(n => n.value).join() === 'Good' && got.R5.notes.map(n => n.value).join() === 'Dub' && !got.R7.notes.length);
+  const has = r => got[r].fields.map(f => f.name + ':' + f.value).join(' ');
+  check('Record: what is there comes after, with its choices, never the condition', has('R5') === 'Notes: My genre:Dub' && has('R6') === 'My genre: Notes:Good' && got.R5.fields[1].options.join() === 'House,Dub' && !Object.values(got).some(r => r.notes.length), [has('R5'), has('R6')]);
   const twice = await Promise.all([1, 2].map(() => pickRecord({ ...world(all), seed: 20270105 })));
   check('Record: the same all day', twice[0].title === twice[1].title);
   check('Record: none left to tag gives none', !(await pickRecord({ ...world(all.slice(0, 4)), seed: 1 })).title);
   const typed = await pickRecord({ ...world([rec(1, 'Dub', 'x'), rec(2, 'Dub', 'y'), rec(6, '', 'z')], fields.map(f => f.id === 5 ? { ...f, type: 'textarea', options: undefined } : f)), seed: 1 });
+  const sale = async (o, v = '') => { const f = [...fields, { id: 8, name: 'For sale', type: 'dropdown', ...o }], r = rec(5, 'Dub'); if (v) r.notes.push({ field_id: 8, value: v }); const x = await pickRecord({ ...world([r], f), seed: 1 }); return x.fields.map(f => [f.name, f.value, f.on, f.off].join('/')).join(' '); };
+  check('Record: a for sale field is a switch, whatever its choices', await sale({ options: ['Yes', 'No'] }, 'No') === 'Notes/// My genre/Dub// For sale/No/Yes/No' && /For sale\/\/Yes\/$/.test(await sale({ options: ['Yes'] })) && /For sale\/\/Yes\/$/.test(await sale({ type: 'textarea' })) && /For sale\/Maybe\/\/$/.test(await sale({ options: ['Yes', 'Maybe', 'Sold', 'No'] }, 'Maybe')), [await sale({ options: ['Yes', 'No'] }, 'No')]);
+  check('Record: for sale left empty is no reason to pick a record', !(await pickRecord({ ...world([rec(1, 'House', 'x')], [...fields, { id: 8, name: 'For sale', type: 'dropdown', options: ['Yes', 'No'] }]), seed: 1 })).title);
   const often = await pickRecord({ ...world([rec(1, 'Dub', 'Warm-up'), rec(2, 'Dub', 'Warm-up'), rec(5, 'Dub')]), seed: 1 });
-  check('Record: notes used more than once can be picked', often.missing[0].options.join() === 'Warm-up' && often.missing[0].free);
-  check('Record: a typed genre offers the ones already used', typed.missing[0].options.join() === 'Dub' && typed.missing[0].free === true);
+  check('Record: notes used more than once can be picked', often.fields[0].options.join() === 'Warm-up' && often.fields[0].free);
+  check('Record: a typed genre offers the ones already used', typed.fields[0].options.join() === 'Dub' && typed.fields[0].free === true);
 
   const at = { folder: 2, release: 6, instance: 1006, field: 5, value: 'Dub' };
   const discogs = ({ status = 204, onlyQuery = false, deaf = false } = {}) => { let v = ''; const log = []; return { log, mine: '/me', call: async (p, o) => {
@@ -309,7 +313,7 @@ async function records() {
   // --- Filling in what Discogs doesn't know yet
   groups.push(async () => {
     const genre = { id: 5, name: 'My genre', text: false, free: false, options: ['Deep <i>house</i>', 'Dub', 'Techno'] }, notes = { id: 3, name: 'Notes', text: true, free: true, options: [] };
-    const a = await open({ data: { record: { ...fake.record, notes: [], missing: [genre, notes] } } }), { page, pane } = a, P = page.locator('#player'), asked = a.net.picked, tags = () => a.writes.filter(w => w.table === 'discogs').map(w => w.body);
+    const a = await open({ data: { record: { ...fake.record, fields: [genre, notes] } } }), { page, pane } = a, P = page.locator('#player'), asked = a.net.picked, tags = () => a.writes.filter(w => w.table === 'discogs').map(w => w.body);
     await pane.locator('.record').tap(); await page.waitForTimeout(700);
     check('Both missing fields can be filled in, with their choices', await P.locator('.tag').count() === 2 && (await P.locator('.tag .chip').allInnerTexts()).join('|') === 'Deep <i>house</i>|Dub|Techno' && await P.locator('textarea').count() === 1);
     await P.locator('.chip', { hasText: 'Dub' }).tap(); await P.locator('.chip', { hasText: 'Techno' }).tap(); await page.waitForTimeout(400);
@@ -324,19 +328,46 @@ async function records() {
     a.net.discogs = 200; await page.evaluate(() => flush()); await page.waitForTimeout(400);
     check('and it is sent later', await page.evaluate(() => queue.length === 0));
     await page.reload(); await page.waitForTimeout(1200); await pane.locator('.record').tap(); await page.waitForTimeout(500);
-    check('It is still filled in after a restart, and can be changed', await P.locator('.chip[aria-pressed=true]').innerText() === 'Techno' && /rolls/.test(await P.locator('textarea').inputValue()) && a.net.picked === asked, [asked, a.net.picked]);
+    check('It is still filled in after a restart, and can be changed', /Techno/.test(await P.getByLabel('Change My genre').innerText()) && /rolls/.test(await P.getByLabel('Change Notes').innerText()) && a.net.picked === asked, [asked, a.net.picked]);
     check('No errors when tagging', !a.errors.length, a.errors);
     await a.ctx.close();
 
-    const s = await open({ width: 320, height: 568, scheme: 'dark', prefs: { size: 3 }, data: { record: { ...fake.record, notes: [fake.record.notes[1]], missing: [{ ...genre, free: true, options: ['Dub', 'A very long genre name that goes on and on and on'] }] } } });
+    const s = await open({ width: 320, height: 568, scheme: 'dark', prefs: { size: 3 }, data: { record: { ...fake.record, fields: [fake.record.fields[1]].concat({ ...genre, free: true, options: ['Dub', 'A very long genre name that goes on and on and on'] }).reverse() } } });
     await s.pane.locator('.record').tap(); await s.page.waitForTimeout(500);
-    check('Only the missing field is asked, the notes show', await s.page.locator('#player .tag').count() === 1 && /B1 is the one/.test(await s.page.locator('#player .note').innerText()));
+    check('Only the missing field is asked, the notes show', await s.page.locator('#player .tag:not(.set)').count() === 1 && /B1 is the one/.test(await s.page.locator('#player .note').innerText()));
     check('Tagging fits a small screen', await s.page.evaluate(() => [...document.querySelectorAll('#player .more *')].every(n => n.getBoundingClientRect().right <= innerWidth + 1)));
-    await s.page.locator('#player .tag').evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'player-tag-small');
+    await s.page.locator('#player .tag').first().evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'player-tag-small');
     await s.ctx.close();
-    const early = await open({ data: { record: { ...fake.record, missing: undefined } } }); early.d.record = { ...fake.record, missing: [genre] };
+    const e = await open({ data: { record: structuredClone(fake.record) } }), E = e.page.locator('#player'), sent = () => e.writes.filter(w => w.table === 'discogs').map(w => w.body.field + ':' + w.body.value);
+    await e.pane.locator('.record').tap(); await e.page.waitForTimeout(600);
+    check('What is filled in stays small', await E.locator('.set').count() === 2 && await E.locator('textarea, .tag:not(.set)').count() === 0);
+    await E.getByLabel('Change Genre').tap(); await e.page.waitForTimeout(200);
+    check('Tapping it offers the choices, with the current one marked', await E.locator('.chip[aria-pressed]').count() === 3 && await E.locator('.chip[aria-pressed=true]').innerText() === 'Deep <b>house</b>' && !sent().length);
+    await E.locator('.chip', { hasText: 'Dub' }).tap(); await e.page.waitForTimeout(300); await shot(e.page, 'player-change');
+    check('A change goes to Discogs', sent().join() === '5:Dub', sent());
+    await e.page.locator('#toast button').tap(); await e.page.waitForTimeout(300);
+    check('Undo puts the old one back', sent().at(-1) === '5:Deep <b>house</b>' && await E.locator('.chip[aria-pressed=true]').innerText() === 'Deep <b>house</b>', sent());
+    await E.getByLabel('Change Notes').tap(); await e.page.waitForTimeout(200);
+    check('Notes open with their text, in full', await E.locator('textarea').inputValue() === 'B1 is the one\nPlay it late' && await E.locator('textarea').evaluate(n => n === document.activeElement && n.scrollHeight <= n.clientHeight + 1));
+    await E.locator('.title').tap(); await E.locator('textarea').evaluate(n => n.blur()); await e.page.waitForTimeout(200);
+    check('Looking without changing sends nothing', sent().length === 2, sent());
+    await E.locator('textarea').fill('B2 too'); await E.locator('.down').tap(); await e.page.waitForTimeout(300);
+    check('Changed notes are saved and show on Today', sent().at(-1) === '3:B2 too' && /B2 too/.test(await e.pane.locator('.record').innerText()), sent());
+    check('No errors when changing', !e.errors.length, e.errors); await e.ctx.close();
+
+    const s2 = await open({ data: { record: { ...structuredClone(fake.record), fields: [...fake.record.fields, { id: 8, name: 'For sale', value: '', text: false, free: false, options: ['Yes', 'No'], on: 'Yes', off: 'No' }] } } }), W = s2.page.getByRole('switch', { name: 'For sale' }), said = () => s2.writes.filter(w => w.table === 'discogs').map(w => w.body.value).join();
+    await s2.pane.locator('.record').tap(); await s2.page.waitForTimeout(500);
+    check('For sale starts off', await W.getAttribute('aria-checked') === 'false');
+    await W.tap(); await s2.page.waitForTimeout(300); await shot(s2.page, 'player-sale');
+    check('For sale goes to Discogs, both ways', await W.getAttribute('aria-checked') === 'true' && said() === 'Yes' && !/Yes/.test(await s2.pane.locator('.record').innerText()), said());
+    await W.tap(); await s2.page.waitForTimeout(300); check('and off again', said() === 'Yes,No' && await W.getAttribute('aria-checked') === 'false', said());
+    s2.net.discogs = 422; await W.tap(); await s2.page.waitForTimeout(400);
+    check('Refused by Discogs: says so, and shows what is really there', await W.getAttribute('aria-checked') === 'false' && /couldn't be saved/.test(await s2.page.locator('#toast').innerText()) && !s2.errors.length, s2.errors);
+    await s2.ctx.close();
+
+    const early = await open({ data: { record: { ...fake.record, fields: undefined, missing: [] } } }); early.d.record = { ...fake.record, fields: [genre] };
     await early.page.evaluate(() => loadExtras()); await early.page.waitForTimeout(300);
-    check('A record from before the update is asked for again', await early.page.evaluate(() => X.record.missing?.length) === 1); await early.ctx.close();
+    check('A record from before the update is asked for again', await early.page.evaluate(() => X.record.fields?.length) === 1); await early.ctx.close();
     const none = await open({ data: { record: {} } }), once = none.net.picked;
     check('Everything tagged: no record, and no asking again', await none.pane.locator('.record').count() === 0 && await none.page.evaluate(() => loadExtras()).then(() => none.net.picked === once) && !none.errors.length, [once, none.net.picked]);
     await none.ctx.close();

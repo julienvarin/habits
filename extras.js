@@ -107,18 +107,18 @@ let picking = null; // it can take a while: never ask twice at once
 const loadRecord = () => picking = picking || pickRecord().finally(() => { picking = null; });
 async function pickRecord() {
   const d = today(), k = dayKey(d);
-  if (X.picked === k) return;
+  if (X.picked === k && (!X.record || X.record.fields)) return;
   const seed = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
   const r = await getJSON(`${window.SUPABASE_URL}/functions/v1/morning?source=record&seed=${seed}`, { headers: await auth.headers() }, 40000); // it may have to try a few
   if (k !== X.day) return;
   X.record = r.title ? r : null; // none: everything is tagged
-  if (!r.title || r.missing) X.picked = k; // else the function is still the old one: ask again next time
+  if (!r.title || r.fields) X.picked = k; // else the function is still the old one: ask again next time
 }
 
 async function loadExtras(force) {
   const day = dayKey(today());
   if (X.day !== day) Object.assign(X, { day, warn: null, events: X.ahead[day] || [], record: null, at: 0 });
-  const old = X.picked !== day || !X.ahead[day]; // cut off last time, or saved by an older version
+  const old = X.picked !== day || (X.record && !X.record.fields) || !X.ahead[day]; // cut off last time, or saved by an older version
   if (!force && !old && Date.now() - X.at < 15 * 60e3) return;
   X.at = Date.now();
   const quick = [loadWeather(), loadCalendar()], record = loadRecord();
