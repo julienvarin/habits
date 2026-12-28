@@ -25,6 +25,14 @@ export function wanted(fields) {
 }
 const valueOf = (item, id) => ((item.notes || []).find(n => n.field_id === id)?.value || '').trim();
 
+// The field with a "To list" choice (to sell), offered as one button. Nothing once it is listed or sold.
+function selling(item, fields, missing) {
+  const f = fields.find(f => (f.options || []).some(o => /^to list$/i.test(o.trim())));
+  if (!f || missing.includes(f)) return null; // its choices are already on screen
+  const value = f.options.find(o => /^to list$/i.test(o.trim())), was = valueOf(item, f.id);
+  return /^(listed|sold)$/i.test(was) ? null : { id: f.id, value, was: was === value ? '' : was, on: was === value };
+}
+
 // What can be picked: the field's own list, or else what is already used on other records.
 function choices(field, items) {
   if (field.options?.length) return field.options;
@@ -54,14 +62,17 @@ export async function pickRecord({ get, gone, mine, seed, until = Infinity }) {
       const rel = item.basic_information, tracks = songs(await get(`/releases/${Number(rel.id)}`));
       await Promise.all(tracks.filter(t => t.yt).map(async t => { if (await gone(t.yt)) t.yt = ''; }));
       if (!tracks.some(t => t.yt)) continue;
-      const known = fields.filter(f => valueOf(item, f.id) && !/condition/i.test(f.name));
+      const lacks = want.filter(f => !valueOf(item, f.id));
+      const sell = selling(item, fields, fields.filter(f => lacks.some(l => l.id === f.id)));
+      const known = fields.filter(f => valueOf(item, f.id) && !/condition/i.test(f.name) && f.id !== sell?.id);
       return {
         artist: rel.artists.map(a => a.name.replace(/\s*\(\d+\)$/, '')).join(', '),
         title: rel.title,
         cover: rel.cover_image || rel.thumb || '',
         url: `https://www.discogs.com/release/${Number(rel.id)}`,
         notes: known.map(f => ({ name: f.name, value: valueOf(item, f.id), text: want.some(w => w.id === f.id && w.kind === 'notes') })),
-        missing: want.filter(f => !valueOf(item, f.id)).map(f => ({ id: f.id, name: f.name, text: f.kind === 'notes', free: f.type !== 'dropdown', options: choices(f, seen) })),
+        missing: lacks.map(f => ({ id: f.id, name: f.name, text: f.kind === 'notes', free: f.type !== 'dropdown', options: choices(f, seen) })),
+        sell,
         at: { folder: item.folder_id, release: rel.id, instance: item.instance_id },
         tracks: tracks.filter(t => t.pos || t.yt),
       };

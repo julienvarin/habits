@@ -90,6 +90,16 @@ function missingCard(r, f) {
   mark();
   return el('div', { class: 'card tag' }, el('h2', null, f.name), chips.length > 0 && el('div', { class: 'chips' }, chips), input);
 }
+// One tap marks the record as one to sell; another puts back what was there.
+function sellChip(r) {
+  const s = r.sell, b = el('button', { class: 'chip', 'aria-pressed': String(s.on), onclick: () => {
+    haptic();
+    s.on = !s.on; b.setAttribute('aria-pressed', String(s.on));
+    if (r === X.record) store.set('home.extras.v1', X);
+    commit({ t: 'tag', id: `${r.at.instance}-${s.id}`, at: r.at, field: s.id, value: s.on ? s.value : s.was });
+  } }, s.value);
+  return b;
+}
 // Leaving a text field is what saves it.
 const leaveField = () => { if (playerEl.contains(document.activeElement)) document.activeElement.blur(); };
 function stopPlayer() {
@@ -114,7 +124,7 @@ function openPlayer(r) {
       el('button', { class: 'round', 'aria-label': 'Stop', html: ICON.x, onclick: () => { haptic(); stopPlayer(); } })),
     el('div', { class: 'screen', hidden: first < 0 }),
     el('div', { class: 'more' },
-      el('div', { class: 'title' }, el('h2', null, r.title), el('p', null, r.artist)),
+      el('div', { class: 'title' }, el('div', null, el('h2', null, r.title), el('p', null, r.artist)), r.sell && sellChip(r)),
       (r.missing || []).map(f => missingCard(r, f)),
       (note || tags.length > 0) && el('div', { class: 'card' }, tags.length > 0 && el('div', { class: 'chips' }, tags.map(t => el('span', { class: 'chip' }, t))), note && el('p', { class: 'note' }, note)),
       P.rec.tracks.length > 0 && el('div', { class: 'card items' }, P.rec.tracks.map((t, i) => el('button', { class: 'song', disabled: !t.yt, onclick: () => { haptic(); playAt(i); } }, el('small', null, t.pos), el('span', null, t.title)))),

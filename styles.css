@@ -186,7 +186,7 @@ main, #view-today { position: absolute; inset: 0; overflow: hidden; overflow: cl
 #player.mini .screen { flex: none; width: 74px; height: 52px; border-radius: 20px; pointer-events: none; } #player.mini .more { display: none; }
 #player.mini .strip { order: 1; flex: 1; display: flex; align-items: center; gap: 6px; } #player.mini .bar-text { text-align: left; } #player.mini .round { width: 44px; height: 44px; background: none; box-shadow: none; }
 #player.mini .down, #player.mini .send { display: none; }
-#player .title { padding: 0 4px 14px; } #player .title h2 { font-size: 24px; line-height: 1.15; } #player .title p { color: var(--mut); font-weight: 600; }
+#player .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px 14px; } #player .title div { overflow-wrap: anywhere; } #player .title .chip { flex: none; } #player .title h2 { font-size: 24px; line-height: 1.15; } #player .title p { color: var(--mut); font-weight: 600; }
 #player .tag h2 { margin: 0 4px 12px; } #player .tag .chips { margin: 0; }
 #player textarea { display: block; width: 100%; min-height: 48px; padding: 12px 18px; border: 0; outline: 0; border-radius: 24px; background: var(--fill); color: inherit; font: inherit; resize: none; overflow: hidden; -webkit-user-select: text; user-select: text; }
 #player textarea::placeholder { color: var(--mut); opacity: 1; } #player .chips + textarea { margin-top: 12px; }

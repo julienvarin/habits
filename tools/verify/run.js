@@ -52,6 +52,15 @@ async function records() {
   check('Record: notes used more than once can be picked', often.missing[0].options.join() === 'Warm-up' && often.missing[0].free);
   check('Record: a typed genre offers the ones already used', typed.missing[0].options.join() === 'Dub' && typed.missing[0].free === true);
 
+  const tag = { id: 7, name: 'Tag', type: 'dropdown', options: ['Tagged', 'To list', 'Listed', 'Sold'] };
+  const sale = async (v, f = [...fields, tag]) => { const r = rec(6, '', 'Good'); if (v) r.notes.push({ field_id: 7, value: v }); return pickRecord({ ...world([r], f), seed: 1 }); };
+  const [bare, was, to, sold] = await Promise.all(['', 'Tagged', 'To list', 'Sold'].map(v => sale(v)));
+  check('To list: offered, knowing what was there', JSON.stringify([bare.sell, was.sell, to.sell]) === JSON.stringify([['', false], ['Tagged', false], ['', true]].map(([was, on]) => ({ id: 7, value: 'To list', was, on }))), [bare.sell, was.sell, to.sell]);
+  check('To list: not once sold, nor without such a field', !sold.sell && /Sold/.test(JSON.stringify(sold.notes)) && !got.R6.sell);
+  check('To list: the genre is still asked, not the tag', bare.missing.map(f => f.name).join() === 'My genre' && was.notes.map(n => n.value).join() === 'Good');
+  const twiceTag = await sale('', [fields[1], tag]);
+  check('To list: never shown twice', !twiceTag.sell && twiceTag.missing[0].options.includes('To list'));
+
   const at = { folder: 2, release: 6, instance: 1006, field: 5, value: 'Dub' };
   const discogs = ({ status = 204, onlyQuery = false, deaf = false } = {}) => { let v = ''; const log = []; return { log, mine: '/me', call: async (p, o) => {
     log.push(p);
@@ -334,6 +343,18 @@ async function records() {
     check('Tagging fits a small screen', await s.page.evaluate(() => [...document.querySelectorAll('#player .more *')].every(n => n.getBoundingClientRect().right <= innerWidth + 1)));
     await s.page.locator('#player .tag').evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'player-tag-small');
     await s.ctx.close();
+    const l = await open({ width: 320, height: 568, prefs: { size: 3 }, data: { record: { ...fake.record, title: 'A long example title Averyveryverylongwordindeed', sell: { id: 7, value: 'To list', was: 'Tagged', on: false } } } }), chip = l.page.locator('#player .title .chip');
+    const sent = () => l.writes.filter(w => w.table === 'discogs').map(w => w.body);
+    await l.pane.locator('.record').tap(); await l.page.waitForTimeout(500); await chip.tap(); await l.page.waitForTimeout(300);
+    check('To list goes to Discogs in one tap', JSON.stringify(sent()) === JSON.stringify([{ folder: 1, release: 1, instance: 77, field: 7, value: 'To list' }]) && await chip.getAttribute('aria-pressed') === 'true', sent());
+    check('To list fits a small screen', await l.page.evaluate(() => [...document.querySelectorAll('#player .title, #player .title *')].every(n => n.getBoundingClientRect().right <= innerWidth + 1 && n.scrollWidth <= n.clientWidth + 1)));
+    await chip.evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(l.page, 'player-to-list');
+    await l.page.reload(); await l.page.waitForTimeout(1200); await l.pane.locator('.record').tap(); await l.page.waitForTimeout(500);
+    const kept = await chip.getAttribute('aria-pressed'); await chip.tap(); await l.page.waitForTimeout(300);
+    check('It stays after a restart, and a second tap puts back what was there', kept === 'true' && sent().at(-1).value === 'Tagged' && await chip.getAttribute('aria-pressed') === 'false' && !l.errors.length, [kept, sent(), l.errors]);
+    l.net.discogs = 503; await chip.tap(); await chip.tap(); await chip.tap(); await l.page.waitForTimeout(400);
+    check('Quick taps while Discogs is away keep only the last', await l.page.evaluate(() => queue.length === 1 && queue[0].value === 'To list'));
+    await l.ctx.close();
     const early = await open({ data: { record: { ...fake.record, missing: undefined } } }); early.d.record = { ...fake.record, missing: [genre] };
     await early.page.evaluate(() => loadExtras()); await early.page.waitForTimeout(300);
     check('A record from before the update is asked for again', await early.page.evaluate(() => X.record.missing?.length) === 1); await early.ctx.close();
