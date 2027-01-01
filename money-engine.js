@@ -20,7 +20,7 @@
   };
 
   // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday,
-  //        why: { payment: note }, simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'], claim: { Lunch: 7.5 } } }
+  //        bills: { 'Name|Category': usual day, or false }, why: { payment: note }, simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'], claim: { Lunch: 7.5 } } }
   // A rule can also ask for weekdays only (`wd`) and an amount spent (`min`, `max`).
   // `simple` is a shorter list on top: the rules keep their fine names, people see the short ones.
   // `side` is money that only passes through: neither earned nor spent, just a balance.
@@ -203,11 +203,21 @@
       if (months.length && months[months.length - 1].id === id) return; // two salaries in a month: keep the first cycle
       months.push({ id, short: MON[mo], long: MONL[mo] + ' ' + y, start: s.d, pending: !!s.pending });
     });
+    const bills = findBills(tx, o), ids = new Map(months.map((m, i) => [m.id, i]));
+    for (const b of bills) b.rows.forEach(t => { t.bill = true; t.mo = monthOf(slotOf(t.d, b.day), b.day); });
+    const byDay = t => months.findLastIndex(m => t.d >= m.start);
+    for (const t of tx) {
+      const i = t.in = byDay(t);
+      if (!t.mo || i < 0) continue;
+      const j = ids.get(t.mo);
+      if (j !== undefined) { if (Math.abs(j - i) === 1) t.in = j; }
+      else if (i === months.length - 1 && t.mo > months[i].id && span(months[i].start, t.d) < 45) t.in = i + 1; // paid early: waits for the next month to start
+    }
     months.forEach((m, i) => {
       const next = months[i + 1];
       m.partial = !next;
       m.end = next ? addDays(next.start, -1) : last > m.start ? last : m.start;
-      m.rows = tx.filter(t => t.d >= m.start && t.d <= m.end);
+      m.rows = tx.filter(t => t.in === i);
       const cats = {}; for (const k in CATS) cats[k] = 0;
       let income = 0, moved = 0, needs = 0, wants = 0;
       const pots = {}, side = {};
@@ -225,7 +235,7 @@
       const ago = months.findIndex(x => x.id === (+m.id.slice(0, 4) - 1) + m.id.slice(4)), after = ago >= 0 && months[ago + 1];
       if (after && +after.start.slice(5, 7) === +m.id.slice(5) && +after.start.slice(8) <= (CFG.payday || 26) - 3) m.early = +after.start.slice(8);
     });
-    return { months, tx, last };
+    return { months, tx, last, bills };
   }
 
   const median = a => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
@@ -249,31 +259,81 @@
     return d.toISOString().slice(0, 10);
   }
 
-  // Bills paid in each of the last three months at a steady price, not yet this month.
-  function billsDue(ms, i) {
-    const last = ms.slice(Math.max(0, i - 3), i);
-    if (last.length < 3) return [];
-    const by = m => {
-      const o = {};
-      m.rows.forEach(t => {
-        if (t.a >= 0 || !CATS[t.c] || t.fine === 'Cash') return;
-        const k = t.fine === 'Subscriptions' ? t.m + '|' + Math.round(-t.a) : t.m;
-        const g = (o[k] = o[k] || { n: 0, v: 0 });
-        g.n++; g.v -= t.a;
-      });
-      return o;
-    };
-    const L = last.map(by), now = by(ms[i]);
-    return Object.keys(L[2])
-      .filter(k => !now[k] && L.every(o => o[k]) && L[2][k].n <= Math.min(L[0][k].n, L[1][k].n) && L[2][k].n <= 2)
-      .map(k => ({ m: k.split('|')[0], v: L[2][k].v, all: L.map(o => o[k].v) }))
-      .filter(x => Math.max(...x.all) - Math.min(...x.all) <= Math.max(2, x.v * 0.25))
-      .sort((x, y) => y.v - x.v);
+  // ---------- Regular bills ----------
+  // A bill has a usual day, and its payments drift around it: early, late, over a weekend. Each payment is matched to
+  // the nearest usual day, and counts in the month that day belongs to, however payday and the payment moved.
+  const EARLY = 4, LATE = 8; // days
+  const billKey = t => t.m + '|' + t.c;
+  const dom = d => +d.slice(8);
+  const ring = (a, b) => { const x = Math.abs(a - b); return Math.min(x, 31 - x); };
+  const slotDay = (s, day) => new Date(Date.UTC(Math.floor(s / 12), s % 12 + 1, 0)).getUTCDate() < day ? new Date(Date.UTC(Math.floor(s / 12), s % 12 + 1, 0, 12)) : new Date(Date.UTC(Math.floor(s / 12), s % 12, day, 12));
+  // Months counted from year 0; null when the payment is too far from the usual day.
+  function slotOf(d, day) {
+    const at = +d.slice(0, 4) * 12 + +d.slice(5, 7) - 1, off = s => (dt(d) - slotDay(s, day)) / 864e5;
+    const s = [at - 1, at, at + 1].sort((x, y) => Math.abs(off(x)) - Math.abs(off(y)))[0];
+    return off(s) >= -EARLY && off(s) <= LATE ? s : null;
+  }
+  const near = (a, b) => Math.abs(a - b) <= Math.abs(b) * 0.25;
+  // One bill among payments of the same name and category. `set` is a usual day you gave it; otherwise it must show a pattern.
+  function findBill(rows, set) {
+    const same = rows.filter((t, i) => rows.some((x, j) => i !== j && x.a === t.a));
+    let day = set;
+    if (!day) {
+      const close = d => same.filter(t => ring(dom(t.d), d) <= 4).length, far = d => same.reduce((s, t) => s + ring(dom(t.d), d), 0);
+      day = [...new Set(same.map(t => dom(t.d)))].sort((x, y) => close(y) - close(x) || far(x) - far(y))[0];
+      if (!day) return null;
+    }
+    const fits = rows.filter(t => slotOf(t.d, day) !== null), last = fits.at(-1), exact = new Set(fits.filter(t => same.includes(t)).map(t => slotOf(t.d, day)));
+    // A price that only came once counts when it's close to the usual one and nothing else was paid for that month.
+    const mine = fits.filter(t => same.includes(t) || (!exact.has(slotOf(t.d, day)) && (set ? near(t.a, last.a) : same.some(x => near(t.a, x.a)))));
+    if (!mine.length) return null;
+    const slots = new Map();
+    mine.forEach(t => { const k = slotOf(t.d, day), g = slots.get(k) || { n: 0, v: 0 }; g.n++; g.v -= t.a; slots.set(k, g); });
+    const at = [...slots.keys()].sort((x, y) => x - y), end = at.at(-1);
+    let step = 1;
+    if (!set) {
+      // A shop you visit often also repeats prices, but on any day and several times a month.
+      const drift = mine.reduce((s, t) => s + ring(dom(t.d), day), 0) / mine.length;
+      if (at.length < 3 || mine.length < rows.length * 0.6 || drift > 3 || at.slice(-6).some(s => slots.get(s).n > 2)) return null;
+      if (at.at(-2) === end - 3 && at.at(-3) === end - 6) step = 3;
+      else if (!at.some((s, i) => at[i + 2] - s <= 3)) return null;
+    }
+    // The latest price, unless it's a one-off.
+    const paid = at.map(s => Math.round(slots.get(s).v * 100) / 100), v = paid.indexOf(paid.at(-1)) < paid.length - 1 ? paid.at(-1) : median(paid.slice(-3));
+    return { day, step, slots, end, v, rows: mine, t: mine.at(-1), set: !!set };
+  }
+  function findBills(tx, o) {
+    const by = {}, out = [], set = { ...CFG.bills, ...o.bill };
+    tx.forEach(t => { if (t.a < 0 && t.fine !== 'Cash' && (CATS[t.c] || api.SIDE.includes(t.c))) (by[billKey(t)] = by[billKey(t)] || []).push(t); });
+    for (const k in by) {
+      if (set[k] === false) continue;
+      let rest = by[k], b = findBill(rest, set[k]);
+      for (let n = 0; b && n < 3; n++) { // one name can have several bills
+        out.push({ k, m: b.t.m, c: b.t.c, ...b });
+        const mine = new Set(b.rows);
+        rest = rest.filter(t => !mine.has(t));
+        b = findBill(rest);
+      }
+    }
+    return out;
+  }
+  const monthOf = (s, day) => { const x = s + (day >= (CFG.payday || 26) ? 1 : 0); return Math.floor(x / 12) + '-' + String(x % 12 + 1).padStart(2, '0'); };
+
+  // Bills that belong to this month and haven't been paid yet. Missed last month and again now: it has stopped.
+  function billsDue(model, m) {
+    return model.bills.filter(b => CATS[b.c]).map(b => {
+      const s = +m.id.slice(0, 4) * 12 + +m.id.slice(5) - 1 - (b.day >= (CFG.payday || 26) ? 1 : 0), paid = b.slots.get(s), gap = s - b.end;
+      if (paid) { // paid in parts: what's missing is still to come
+        const before = b.slots.get(s - b.step);
+        return before && before.n > 1 && paid.v <= b.v * 0.75 ? { ...b, v: b.v - paid.v } : null;
+      }
+      return gap > 0 && (b.set || gap === b.step || (b.step === 1 && gap === 2 && dt(model.last) <= slotDay(s, b.day))) ? b : null;
+    }).filter(Boolean).map(({ m, t, v }) => ({ m, t, v })).sort((x, y) => y.v - x.v);
   }
 
   const pack = t => [t.d, t.p, t.a, t.type, t.r, t.cur, t.iban || ''];
   const unpack = ([d, p, a, type, r, cur, iban]) => ({ d, p, a, type, r, cur, iban: iban || '' });
 
-  const api = { CATS, SIDE: [], CLAIM: {}, WHY: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
+  const api = { CATS, SIDE: [], CLAIM: {}, WHY: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, billKey, fmtDay, span, addDays, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoneyEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

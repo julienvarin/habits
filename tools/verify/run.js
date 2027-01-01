@@ -110,6 +110,28 @@ async function records() {
   check('Money that passes through is neither earned nor spent', pass.income === 100 && pass.spent === 10 && pass.kept === 90 && pass.side.Sublet === -5, pass);
   E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
   check('Changing a whole shop also changes its one-offs', ms({ merchant: { Shop: 'Shopping' } }).at(-1).cats.Shopping === 15);
+  // Regular bills
+  E.configure({ payday: 26, cats: { Home: { b: 'needs' }, Fun: { b: 'wants' } }, groups: {}, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Home', p: 'Landlord|Power|Licence' }, { c: 'Fun', p: '.' }] });
+  const mon = i => `2026-${String(i).padStart(2, '0')}`;
+  const pays = [5, 6, 7, 8, 9, 10].map(i => t(`${mon(i)}-26`, 'Boss', 2000));
+  const bl = [...pays, t('2026-11-23', 'Boss', 2000), // paid early
+    ...[6, 7, 8, 9, 10, 11].map(i => t(`${mon(i)}-24`, 'Stream', -12)), // after payday in November, before it otherwise
+    ...['05-30', '07-02', '07-31', '09-04', '10-01', '10-31'].map(d => t('2026-' + d, 'Landlord', -800)),
+    ...[6, 7, 8, 9].map(i => t(`${mon(i)}-10`, 'Old Gym', -30)),
+    ...['06-15', '09-15'].map(d => t('2026-' + d, 'Licence', -55)), t('2026-03-15', 'Licence', -55),
+    ...['06-03', '06-19', '07-08', '07-27', '08-12', '08-21', '09-02', '09-16', '10-07', '10-29'].map(d => t('2026-' + d, 'Cafe', -9))].sort((x, y) => x.d < y.d ? -1 : 1);
+  const bm = (l = bl, o = {}) => E.build(l, o), owed = (x = bm()) => E.billsDue(x, x.months.at(-1)).map(b => `${b.m} ${b.v}`).join(', ');
+  const count = (x, n) => x.months.map(y => y.rows.filter(z => z.m === n).length).join('');
+  check('Every bill is set aside from payday, also quarterly; not a shop or one that stopped', owed() === 'Landlord 800, Licence 55, Stream 12', owed());
+  check('A bill counts once a month, whichever side of payday it lands on', count(bm(), 'Stream') === '1111110' && count(bm(), 'Landlord') === '1111110', [count(bm(), 'Stream'), count(bm(), 'Landlord')]);
+  const kept = x => x.months.at(-1).income - x.months.at(-1).spent - E.billsDue(x, x.months.at(-1)).reduce((s, b) => s + b.v, 0);
+  const came = bm([...bl, t('2026-12-02', 'Landlord', -800)]), half = bm([...bl.filter(x => x.p !== 'Landlord'), ...['08-31', '09-30', '10-31'].flatMap(d => [t('2026-' + d, 'Landlord', -400), t('2026-' + d, 'Landlord', -400)]), t('2026-12-01', 'Landlord', -400)].sort((x, y) => x.d < y.d ? -1 : 1));
+  check('The real payment replaces the expected one', !/Landlord/.test(owed(came)) && kept(came) === kept(bm()), [kept(came), kept(bm())]);
+  check('Paid in two parts: the second is still set aside', /Landlord 400/.test(owed(half)), owed(half));
+  check('Next month\'s rent paid before payday waits for next month', count(bm([...bl, t('2026-12-01', 'Landlord', -800), t('2026-12-30', 'Landlord', -800)]), 'Landlord') === '1111111');
+  check('You can say what is a bill and what is not', owed(bm([...bl, t('2026-12-04', 'Power', -70)].filter(x => x.d < '2026-11-23' || x.p === 'Boss' || x.p === 'Power'), { bill: { 'Stream|Fun': false } })) === 'Landlord 800, Licence 55' && /Power 70/.test(owed(bm([...bl.slice(0, -1), t('2026-10-29', 'Power', -70), bl.at(-1)].sort((x, y) => x.d < y.d ? -1 : 1), { bill: { 'Power|Home': 29 } }))));
+  check('A bill you switched on, before its first payment is in, breaks nothing', bm(bl, { bill: { 'Cafe|Fun': 25, 'Nobody|Fun': 3 } }).months.length === 7);
+  E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
   // Uploads that overlap
   const held = [t('2026-12-01', 'Cafe', -3), t('2026-12-02', 'Cafe', -3), t('2026-12-05', 'PAYPAL *OLDNAME', -40), t('2026-12-06', 'Shop 12', -7)], adds = (...l) => E.fresh(held, l).map(x => x.d + x.p + x.a);
   check('Overlapping uploads add nothing twice', !adds(...held).length && !adds(...held.slice(1, 3)).length && !E.fresh([...held, ...E.fresh(held, held)], held).length);
@@ -584,6 +606,21 @@ async function records() {
     const bad = await sideways(page);
     check('Money: nothing sticks out, no errors', !bad.length && !a.errors.length, [bad, a.errors]);
     await a.ctx.close();
+    // Bills still to come, on a new month
+    const bi = await open({ data: { money: [...fake.money.slice(0, -1), { key: 'rows-2026-12', value: [['2026-12-05', 'Noodle Bar', -48, 'Presentment', '', 'EUR', ''], ['2026-12-23', 'Example Employer', 2500, 'Credit Transfer', '', 'EUR', '']] }] } });
+    const bV = bi.page.locator('#view-money'), bB = bi.page.locator('#sheet-body');
+    await bi.page.locator('#tabs [data-v=money]').tap(); await bi.page.waitForTimeout(300);
+    check('A new month starts with the bills already set aside', /€868/.test(await bV.locator('.donut').innerText()), await bV.locator('.donut').innerText());
+    await bV.locator('.donut path[data-n="Bills due"]').dispatchEvent('click'); await bi.page.waitForTimeout(300);
+    check('Bills due lists each one', /Landlord\s*€900/.test(await bV.innerText()) && /Stream Co\s*€12/.test(await bV.innerText()), await bV.innerText());
+    await shot(bi.page, 'money-bills');
+    await bV.locator('.pay', { hasText: 'Stream Co' }).tap(); await bi.page.waitForTimeout(500);
+    await shot(bi.page, 'money-bill');
+    await bB.locator('.line', { hasText: 'Regular bill' }).getByText('No', { exact: true }).tap(); await bi.page.waitForTimeout(300);
+    const bo = bi.writes.filter(w => w.table === 'money' && w.body.key === 'overrides').at(-1)?.body.value;
+    check('A bill can be switched off', bo?.bill?.['Stream Co|Subscriptions'] === false && !/Stream Co\s*€12/.test(await bV.innerText()) && !bi.errors.length, [bo, bi.errors]);
+    await bi.ctx.close();
+
     // Money that only passes through
     const cfg = structuredClone(fake.money[0]); cfg.value.simple = { cats: cfg.value.cats, into: {}, side: ['Sublet'] };
     cfg.value.rules.push({ c: 'Sublet', p: 'Tenant|Energy' });

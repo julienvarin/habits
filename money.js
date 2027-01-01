@@ -99,7 +99,7 @@ function openMoneyMonth() { mTab = 'month'; mSel = M.model.months.at(-1).id; sli
 /* ---------- Month ---------- */
 const sumOf = (m, cs, b) => cs.reduce((s, c) => s + (!b || (E.CATS[c] && E.CATS[c].b === b) ? m.cats[c] || 0 : 0), 0);
 function plan(ms, i) {
-  const m = ms[i], due = m.partial ? E.billsDue(ms, i) : [], bills = due.reduce((s, x) => s + x.v, 0), save = m.income * goal();
+  const m = ms[i], due = m.partial ? E.billsDue(M.model, m) : [], bills = due.reduce((s, x) => s + x.v, 0), save = m.income * goal();
   const pay = m.partial ? E.payday(m, M.ov) : null;
   return { due, bills, save, left: m.income - save - m.spent - bills, days: pay ? E.span(dayKey(today()), pay) : 0 };
 }
@@ -207,7 +207,7 @@ function drawMonth(ms) {
   return [
     stepper(ms, i),
     el('div', { class: 'card' }, donut(m, p),
-      slice === 'Bills due' ? el('div', { class: 'inside' }, p.due.map(x => el('div', { class: 'pay' }, el('span', null, x.m), el('b', null, eur(x.v)))))
+      slice === 'Bills due' ? el('div', { class: 'inside' }, p.due.map(x => el('button', { class: 'pay', onclick: () => openPayment(x.t) }, el('span', null, x.m), el('b', null, eur(x.v)))))
         : el('div', { class: 'stats' }, [['Earned', m.income], ['Spent', m.spent], ['Kept', m.kept]].map(([a, b]) => el('div', null, el('span', null, a), el('b', { class: b < 0 ? 'neg' : '' }, eur(b)))))),
     (old || paid || n > 0) && el('div', { class: 'nudges' },
       paid && el('button', { class: 'pill', onclick: openPaid }, 'Got paid?'),
@@ -257,10 +257,14 @@ const asksFor = m => { const a = (M.ov.ask || {})[m]; return a === undefined ? !
 function openPayment(t) {
   const same = M.model.tx.filter(x => x.m === t.m).length;
   let all = false;
+  const k = E.billKey(t), isBill = () => M.model.tx.some(x => x.k === t.k && x.bill);
   openSheet(t.m, () => [
     el('div', { class: 'big' }, el('strong', { class: t.a > 0 ? 'pos' : '' }, eur2(t.a)), about(t)),
     same > 1 && segmented([[false, 'This one'], [true, `All ${same}`]], all, v => { all = v; sheetRefresh(); }),
     catChips(t.c, c => { closeSheet(); tag(t, c, all); }),
+    t.a < 0 && (E.CATS[t.c] || E.SIDE.includes(t.c)) && el('div', { class: 'card rows' }, el('div', { class: 'line' }, 'Regular bill', segmented([[false, 'No'], [true, 'Yes']], isBill(), on => {
+      const o = structuredClone(M.ov); (o.bill = o.bill || {})[k] = on && +t.d.slice(8); saveOv(o); sheetRefresh();
+    }))),
   ]);
 }
 // Only what's recent and worth a decision; the rest comes after, if you want it.
