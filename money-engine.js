@@ -20,7 +20,7 @@
   };
 
   // cfg: { cats, rules: [{c, p, r, x, weak}], fix, potClosed, names: [[re, name]], pots: [{p, r, bank, pot}], groups, payday,
-  //        simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'], claim: { Lunch: 7.5 } } }
+  //        why: { payment: note }, simple: { cats, into: { 'Coffee': 'Eat out' }, side: ['Sublet'], claim: { Lunch: 7.5 } } }
   // A rule can also ask for weekdays only (`wd`) and an amount spent (`min`, `max`).
   // `simple` is a shorter list on top: the rules keep their fine names, people see the short ones.
   // `side` is money that only passes through: neither earned nor spent, just a balance.
@@ -30,6 +30,7 @@
     INTO = cfg.simple ? cfg.simple.into : {};
     api.SIDE = (cfg.simple && cfg.simple.side) || [];
     api.CLAIM = (cfg.simple && cfg.simple.claim) || {};
+    api.WHY = cfg.why || {};
     CATS = {};
     for (const k in BASE) CATS[k] = { ...BASE[k] };
     api.GROUPS = cfg.simple ? Object.fromEntries(Object.keys(BASE).map(k => [k, [k]])) : cfg.groups;
@@ -53,7 +54,9 @@
   }
   function classify(t, o) {
     const hit = sort(t, o);
-    return { ...hit, fine: hit.c, c: INTO[hit.c] || hit.c };
+    // Names you want to look at each time: the category is only a guess until you've said so.
+    const from = o.ask && o.ask[normName(t.p)], each = !!from && t.d > from && hit.by !== 'one-off' && !(o.txn && o.txn[txKey(t)]);
+    return { ...hit, ...(each && { weak: true, each }), fine: hit.c, c: INTO[hit.c] || hit.c };
   }
   function sort(t, o) {
     const k = txKey(t), name = normName(t.p);
@@ -81,7 +84,7 @@
     if (/^(amzn|amazon)/i.test(s)) return /prim/i.test(s) ? 'Amazon Prime' : 'Amazon';
     if (/finanzamt/i.test(s)) return 'Finanzamt';
     if (/^icc\d|^\d{5,}$|atm|cash machine|sparkasse|commerzbank|^spk\b|ing-diba/i.test(s)) return 'Cash machine';
-    if (/^paypal \*/i.test(s)) s = s.replace(/^paypal \*\s*/i, '').replace(/\s+[\w-]*\d[\w-]*$/, '');
+    if (/^paypal[ _]\*/i.test(s)) s = s.replace(/^paypal[ _]\*\s*/i, '').replace(/\s+[\w-]*\d[\w-]*$/, '');
     s = s.replace(/^(ls |lsp\*ls |lsp\*|sumup\s+\*|sq \*|zettle_\*|ccv\*|sp |fs \*|wl\*|mgp\*|tm \*|nya\*|bck\*)/i, '');
     s = s.replace(/\s+(\d{2,}.*|kst \d+.*|gmbh.*|ohg.*)$/i, '').replace(/[*]+.*$/, '').trim();
     for (const [r, n] of CFG._names) if (r.test(s)) return n;
@@ -139,8 +142,8 @@
     return out.filter(t => t.acc === main).map(({ acc, ...t }) => t);
   }
 
-  // Rows in `incoming` that `existing` doesn't have yet (overlapping exports are fine).
-  function fresh(existing, incoming) {
+  // Rows in `incoming` that `existing` doesn't have, counting real repeats.
+  function missing(existing, incoming) {
     const key = t => t.d + '|' + t.p + '|' + t.a + '|' + t.r;
     const have = new Map(), seen = new Map();
     existing.forEach(t => have.set(key(t), (have.get(key(t)) || 0) + 1));
@@ -149,6 +152,22 @@
       seen.set(k, n);
       return n > (have.get(k) || 0);
     });
+  }
+  // What an export adds (overlapping ones are fine). An export is complete for its days: if a payment we hold isn't
+  // in it and a new one has the same amount, on the same day or from the same name within 3 days, the bank rewrote it.
+  function fresh(existing, incoming) {
+    const add = missing(existing, incoming);
+    if (!add.length) return add;
+    const days = incoming.map(t => t.d).sort();
+    const gone = missing(incoming, existing.filter(t => t.d >= days[0] && t.d <= days[days.length - 1]));
+    const same = (x, y) => (x.iban && x.iban === y.iban) || normName(x.p) === normName(y.p);
+    for (const ok of [(x, y) => x.d === y.d && same(x, y), (x, y) => x.d === y.d, (x, y) => Math.abs(span(x.d, y.d)) <= 3 && same(x, y)]) {
+      for (let i = add.length - 1; i >= 0; i--) {
+        const j = gone.findIndex(x => x.a === add[i].a && ok(x, add[i]));
+        if (j >= 0) { gone.splice(j, 1); add.splice(i, 1); }
+      }
+    }
+    return add;
   }
 
   // ---------- Months (salary to salary) ----------
@@ -211,11 +230,11 @@
 
   const median = a => { if (!a.length) return 0; const s = a.slice().sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
 
-  // Payments the rules only guessed at, grouped by name.
+  // Payments the rules only guessed at, grouped by name; one at a time for names you want asked each time.
   function unsure(tx) {
     const by = {};
     tx.filter(t => t.weak).forEach(t => {
-      const g = (by[t.m] = by[t.m] || { m: t.m, rows: [], amt: 0, guess: t.c });
+      const id = t.each ? t.k : t.m, g = (by[id] = by[id] || { id, m: t.m, each: !!t.each, rows: [], amt: 0, guess: t.c });
       g.rows.push(t); g.amt += Math.abs(t.a);
       if (g.guess !== t.c) g.guess = 'Other';
     });
@@ -255,6 +274,6 @@
   const pack = t => [t.d, t.p, t.a, t.type, t.r, t.cur, t.iban || ''];
   const unpack = ([d, p, a, type, r, cur, iban]) => ({ d, p, a, type, r, cur, iban: iban || '' });
 
-  const api = { CATS, SIDE: [], CLAIM: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
+  const api = { CATS, SIDE: [], CLAIM: {}, WHY: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, fmtDay, span, addDays, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoneyEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

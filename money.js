@@ -63,15 +63,22 @@ function tag(t, cat, all) {
   saveOv(o, `${t.m} → ${catLabel(cat)}`);
 }
 async function addCSV(file) {
-  let inc;
-  try { inc = E.fresh(allRows(), E.readN26(await file.text())); } catch (e) { toast(e.message); return; }
+  let all, inc;
+  try { all = E.readN26(await file.text()); inc = E.fresh(allRows(), all); } catch (e) { toast(e.message); return; }
   if (!inc.length) { toast('Already up to date'); return; }
+  // A name you sorted once gives the next ones a guess, not an answer: from here on they come back to be checked.
+  const ask = { ...M.ov.ask }, soft = Object.keys(M.ov.soft || {}).filter(m => ask[m] === undefined);
+  if (soft.length && M.model.last) {
+    soft.forEach(m => (ask[m] = M.model.last));
+    M.ov = { ...M.ov, ask };
+    commit({ t: 'money', k: 'overrides', v: M.ov });
+  }
   const touched = new Set();
   inc.forEach(t => { const k = 'rows-' + t.d.slice(0, 7); (M.rows[k] = (M.rows[k] || []).slice()).push(E.pack(t)); touched.add(k); });
   commit(...[...touched].map(k => ({ t: 'money', k, v: M.rows[k] })));
   mSel = null; slice = null;
   rebuild(); cacheMoney(); closeSheet(); renderMoney();
-  toast(`${inc.length} new payment${inc.length > 1 ? 's' : ''}`);
+  toast(`${inc.length} new${all.length > inc.length ? ` · ${all.length - inc.length} already here` : ''}`);
 }
 const csvInput = el('input', { type: 'file', accept: '.csv,text/csv,text/comma-separated-values', hidden: true, onchange: e => { if (e.target.files[0]) addCSV(e.target.files[0]); e.target.value = ''; } });
 document.body.append(csvInput);
@@ -243,11 +250,15 @@ function catChips(cur, pick) {
   const cats = Object.keys(E.CATS).sort((a, b) => (a === 'Other') - (b === 'Other') || (used[b] || 0) - (used[a] || 0));
   return el('div', { class: 'chips' }, cats.map(chip), E.SIDE.map(chip), Object.keys(OUTSIDE).map(chip));
 }
+const dayOf = d => E.fmtDay(d) + (d.slice(0, 4) === dayKey(today()).slice(0, 4) ? '' : ' ' + d.slice(0, 4));
+// Enough to find it at the bank: the day, the name as the bank writes it, and what we know about it.
+const about = t => [el('small', null, [dayOf(t.d), t.p.toLowerCase() !== t.m.toLowerCase() && t.p, t.r && t.r.slice(0, 80)].filter(Boolean).join(' · ')), E.WHY[t.k] && el('small', null, E.WHY[t.k])];
+const asksFor = m => { const a = (M.ov.ask || {})[m]; return a === undefined ? !!(M.ov.soft || {})[m] : !!a; };
 function openPayment(t) {
   const same = M.model.tx.filter(x => x.m === t.m).length;
   let all = false;
   openSheet(t.m, () => [
-    el('div', { class: 'big' }, el('strong', { class: t.a > 0 ? 'pos' : '' }, eur2(t.a)), el('small', null, `${E.fmtDay(t.d)}${t.r ? ' · ' + t.r.slice(0, 80) : ''}`)),
+    el('div', { class: 'big' }, el('strong', { class: t.a > 0 ? 'pos' : '' }, eur2(t.a)), about(t)),
     same > 1 && segmented([[false, 'This one'], [true, `All ${same}`]], all, v => { all = v; sheetRefresh(); }),
     catChips(t.c, c => { closeSheet(); tag(t, c, all); }),
   ]);
@@ -255,23 +266,24 @@ function openPayment(t) {
 // Only what's recent and worth a decision; the rest comes after, if you want it.
 const toSort = () => {
   const from = M.model.last && E.addDays(M.model.last, -35);
-  return E.unsure(M.model.tx).filter(g => small || (g.amt >= 30 && g.rows.some(t => t.d >= from)));
+  return E.unsure(M.model.tx).filter(g => small || ((g.each || g.amt >= 30) && g.rows.some(t => t.d >= from)));
 };
 function openSort() {
   openSheet('What was it?', () => {
     const gs = toSort();
-    let g = gs.find(x => !skipped.has(x.m));
+    let g = gs.find(x => !skipped.has(x.id));
     if (!g && gs.length) { skipped.clear(); g = gs[0]; }
     if (!g) {
       const rest = E.unsure(M.model.tx).length;
       return [el('div', { class: 'big' }, el('strong', null, '✓'), el('span', null, 'All sorted')), !small && rest > 0 && el('button', { class: 'btn wide', onclick: () => { small = true; sheetRefresh(); } }, `Sort ${rest} older ones`)];
     }
     const net = g.rows.reduce((s, t) => s + t.a, 0), t = g.rows[g.rows.length - 1], guess = g.guess !== 'Other' && g.guess;
-    const set = c => { const o = structuredClone(M.ov); (o.soft = o.soft || {})[g.m] = c; saveOv(o, `${g.m} → ${catLabel(c)}`); sheetRefresh(); };
+    const others = M.model.tx.filter(x => x.m === g.m).length;
+    const set = c => { const o = structuredClone(M.ov); if (g.each) (o.txn = o.txn || {})[g.id] = c; else (o.soft = o.soft || {})[g.m] = c; saveOv(o, `${g.m} → ${catLabel(c)}`); sheetRefresh(); };
     return [
-      el('div', { class: 'big' }, el('h3', null, g.m), el('strong', { class: net > 0 ? 'pos' : '' }, eur2(net)), el('small', null, g.rows.length > 1 ? `${g.rows.length} payments, last ${E.fmtDay(t.d)}` : E.fmtDay(t.d) + (t.r ? ' · ' + t.r.slice(0, 80) : ''))),
-      el('div', { class: 'pair' }, el('button', { class: 'btn', onclick: () => { skipped.add(g.m); sheetRefresh(); } }, 'Skip'), guess && el('button', { class: 'btn pri', onclick: () => set(guess) }, guess)),
-      g.rows.length > 1 && el('button', { class: 'btn wide', onclick: () => openPlace(g.m) }, 'One by one'),
+      el('div', { class: 'big' }, el('h3', null, g.m), el('strong', { class: net > 0 ? 'pos' : '' }, eur2(net)), g.rows.length > 1 ? el('small', null, `${g.rows.length} payments, last ${dayOf(t.d)}`) : about(t)),
+      el('div', { class: 'pair' }, el('button', { class: 'btn', onclick: () => { skipped.add(g.id); sheetRefresh(); } }, 'Skip'), guess && el('button', { class: 'btn pri', onclick: () => set(guess) }, guess)),
+      others > 1 && el('button', { class: 'btn wide', onclick: () => openPlace(g.m) }, g.rows.length > 1 ? 'One by one' : `See all ${others}`),
       catChips(null, set),
     ];
   });
@@ -308,8 +320,11 @@ function openPlace(m) {
       pays.length > 1 && el('div', { class: 'card rows' }, pays.slice(0, n).map(t => el('button', { class: 'line pick', 'aria-pressed': String(picked.has(t.k)), onclick: () => { haptic(); if (!picked.delete(t.k)) picked.add(t.k); sheetRefresh(); } },
         el('span', { class: 'check', html: ICON.check }), el('span', { class: 'when' }, `${E.fmtDay(t.d)} ${t.d.slice(0, 4)}`, el('small', null, el('i', { class: 'spot', style: 'background:' + colour(t.c) }), catLabel(t.c))), el('b', null, eur2(t.a))))),
       pays.length > n && el('button', { class: 'btn wide', onclick: () => { n += 50; sheetRefresh(); } }, `+ ${pays.length - n} more`),
-      el('h2', { class: 'label' }, some ? `${picked.size} picked` : pays.length > 1 ? 'Usually' : E.fmtDay(pays[0].d)),
+      el('h2', { class: 'label' }, some ? `${picked.size} picked` : pays.length > 1 ? 'Usually' : dayOf(pays[0].d)),
       catChips(cur, set),
+      !some && el('div', { class: 'card rows' }, el('div', { class: 'line' }, 'Ask each time', segmented([[false, 'No'], [true, 'Yes']], asksFor(m), on => {
+        const o = structuredClone(M.ov); (o.ask = o.ask || {})[m] = on && M.model.last; saveOv(o); sheetRefresh();
+      }))),
     ];
   });
 }
