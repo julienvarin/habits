@@ -13,6 +13,7 @@ The one place to look each day. It replaced several overlapping apps, so its job
 8. **A month runs from salary to salary.** "Got paid" starts the next one before the bank file shows it.
 9. **Money that only passes through** (a sublet) is neither earned nor spent. It gets its own balance.
 10. **Don't show a number that may be wrong.** Old bank data says how old it is instead.
+11. **A shop is not a category.** Sorting one payment gives the next one from that name a guess to confirm, not an answer.
 
 ## Today, top to bottom
 Date and weather · glance (next event, money per day) · Catch up · habits · tasks · calendar · record of the day.

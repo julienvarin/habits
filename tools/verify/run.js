@@ -110,6 +110,14 @@ async function records() {
   check('Money that passes through is neither earned nor spent', pass.income === 100 && pass.spent === 10 && pass.kept === 90 && pass.side.Sublet === -5, pass);
   E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
   check('Changing a whole shop also changes its one-offs', ms({ merchant: { Shop: 'Shopping' } }).at(-1).cats.Shopping === 15);
+  // Uploads that overlap
+  const held = [t('2026-12-01', 'Cafe', -3), t('2026-12-02', 'Cafe', -3), t('2026-12-05', 'PAYPAL *OLDNAME', -40), t('2026-12-06', 'Shop 12', -7)], adds = (...l) => E.fresh(held, l).map(x => x.d + x.p + x.a);
+  check('Overlapping uploads add nothing twice', !adds(...held).length && !adds(...held.slice(1, 3)).length && !E.fresh([...held, ...E.fresh(held, held)], held).length);
+  check('Real repeats on one day all count', adds(...held, t('2026-12-06', 'Shop 12', -7)).length === 1 && E.fresh([], [held[0], held[0]]).length === 2);
+  check('A payment the bank renamed or moved a little is not a new one', !adds(held[0], held[1], t('2026-12-05', 'New Name', -40), t('2026-12-08', 'Shop 12', -7)).length, adds(held[0], held[1], t('2026-12-05', 'New Name', -40), t('2026-12-08', 'Shop 12', -7)));
+  check('The same price elsewhere or later is a new one', adds(...held, t('2026-12-06', 'Bakery', -7), t('2026-12-07', 'Shop 12', -7), t('2026-12-20', 'Cafe', -3)).length === 3);
+  const ask = E.unsure(E.build([t('2026-12-01', 'Shop', -4), t('2026-12-08', 'Shop', -5), t('2026-12-09', 'Shop', -6), t('2026-12-10', 'Shop', -7)], { ask: { Shop: '2026-12-01' }, txn: { '2026-12-10|Shop|-7': 'Shopping' } }).tx);
+  check('A shop you want asked comes back one payment at a time, with a guess', ask.length === 2 && ask.every(g => g.each && g.rows.length === 1 && g.guess === 'Sport'), ask);
 }
 
 (async () => {
@@ -612,6 +620,34 @@ async function records() {
     await shot(mixed.page, 'shop-mixed-done');
     check('No errors with a mixed shop', !mixed.errors.length, mixed.errors);
     await mixed.ctx.close();
+    // Uploading a file that overlaps, and a name sorted before
+    const up = await open({ data: { money: [{ ...fake.money[0], value: { ...fake.money[0].value, why: { '2025-12-02|PAYPAL *REF 998877|-160': 'Desk, order email' } } }, { key: 'overrides', value: { goal: 0.2, soft: { Fair: 'Groceries' } } }, ...fake.money.slice(2, -1),
+      { key: 'rows-2025-12', value: [['2025-12-02', 'PAYPAL *REF 998877', -160, 'Presentment', '', 'EUR', '']] },
+      { key: 'rows-2026-12', value: [['2026-12-05', 'Noodle Bar', -48, 'Presentment', '', 'EUR', ''], ['2026-12-10', 'Fair', -35, 'Presentment', '', 'EUR', '']] }] } });
+    const uB = up.page.locator('#sheet-body'), uT = async (l, n = 300) => { await l.tap(); await up.page.waitForTimeout(n); }, saved = k => up.writes.filter(w => w.table === 'money' && w.body.key === k).at(-1)?.body.value;
+    const csv = rows => ({ name: 'n26.csv', mimeType: 'text/csv', buffer: Buffer.from(['"Booking Date","Value Date","Partner Name","Partner Iban",Type,"Payment Reference","Account Name","Amount (EUR)","Original Amount","Original Currency","Exchange Rate"', ...rows.map(([d, p, v]) => `${d},${d},"${p}",,Presentment,,"Main Account",${v},,EUR,1`)].join('\n')) });
+    await uT(up.page.locator('#tabs [data-v=money]'));
+    check('A name sorted before is not asked about old payments', await up.page.locator('.pill', { hasText: 'To sort' }).count() === 0);
+    const file = csv([['2026-12-05', 'Noodle Bar', -48], ['2026-12-10', 'Fair', -35], ['2026-12-21', 'Fair', -9], ['2026-12-22', 'Corner Shop', -20]]);
+    await up.page.locator('input[type=file]').setInputFiles(file); await up.page.waitForTimeout(500);
+    check('An overlapping file adds only what is new, and says so', /2 new · 2 already here/.test(await up.page.locator('#toast').innerText()) && saved('rows-2026-12').length === 4, await up.page.locator('#toast').innerText());
+    await up.page.locator('input[type=file]').setInputFiles(file); await up.page.waitForTimeout(500);
+    check('The same file again adds nothing', /Already up to date/.test(await up.page.locator('#toast').innerText()) && saved('rows-2026-12').length === 4);
+    await uT(up.page.locator('.pill', { hasText: 'To sort' }), 500);
+    check('The next payment from that name asks again, with the last answer ready', /Fair/.test(await uB.innerText()) && /€9\.00/.test(await uB.innerText()) && await uB.locator('.btn.pri').innerText() === 'Groceries', await uB.innerText());
+    await shot(up.page, 'sort-again');
+    await uT(uB.locator('.chip', { hasText: 'Eating out' }));
+    check('The answer is for that payment only', saved('overrides').txn?.['2026-12-21|Fair|-9'] === 'Eating out' && saved('overrides').soft.Fair === 'Groceries', saved('overrides'));
+    await uT(uB.getByText(/^Sort \d+ older/));
+    check('An older payment shows its year, its name at the bank and what it was', /2 Dec 2025 · PAYPAL \*REF 998877/.test(await uB.innerText()) && /Desk, order email/.test(await uB.innerText()), await uB.innerText());
+    await shot(up.page, 'sort-older');
+    await uT(up.page.locator('#sheet-close'), 500); await uT(up.page.getByLabel('Money settings'), 500); await uT(uB.getByText('Shops and categories'));
+    await uB.locator('input').fill('corner'); await up.page.waitForTimeout(200); await uT(uB.locator('.line'));
+    await uB.getByText('Ask each time').scrollIntoViewIfNeeded(); await uT(uB.getByText('Yes', { exact: true }));
+    check('Any shop can be asked each time', saved('overrides').ask['Corner Shop'] === '2026-12-22' && saved('overrides').ask.Fair === '2026-12-10', saved('overrides'));
+    await shot(up.page, 'shop-ask');
+    check('Uploading: nothing sticks out, no errors', !(await sideways(up.page)).length && !up.errors.length, up.errors);
+    await up.ctx.close();
     const late = await open({ now: '2026-12-28T10:00:00+01:00' });
     check('On payday, Today asks instead of guessing', /Got paid\?/.test(await late.pane.locator('.glance').innerText()), await late.pane.locator('.glance').innerText());
     await late.ctx.close();
