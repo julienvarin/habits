@@ -110,6 +110,14 @@ async function records() {
   check('Money that passes through is neither earned nor spent', pass.income === 100 && pass.spent === 10 && pass.kept === 90 && pass.side.Sublet === -5, pass);
   E.configure({ payday: 26, cats: { Shopping: { b: 'wants' }, Sport: { b: 'wants' } }, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Sport', p: 'Shop' }], groups: {}, fix: { '2026-11-28|Shop|-10': 'Sport' } });
   check('Changing a whole shop also changes its one-offs', ms({ merchant: { Shop: 'Shopping' } }).at(-1).cats.Shopping === 15);
+  E.configure({ payday: 26, cats: { Home: { b: 'needs' }, Sport: { b: 'wants' } }, groups: {}, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Home', p: 'Landlord|Gym' }, { c: 'Sport', p: 'Shop' }] });
+  const bills = ['2026-09-27', '2026-10-27', '2026-11-27', '2026-12-24'].map(d => t(d, 'Landlord', -50)), gym = ['2026-09-22', '2026-10-22', '2026-11-22'].map(d => t(d, 'Gym', -20));
+  const win = (more, o = {}) => E.recent(E.build([...rows, ...bills, ...gym, ...more].sort((a, b) => a.d < b.d ? -1 : 1), o));
+  const two = win([t('2026-12-24', 'Shop', -7)], paid);
+  check('30 days: two paydays and two rents inside, each counts once', two.start === '2026-11-25' && two.income === 120 && two.rows.filter(x => x.p === 'Landlord').length === 1, two);
+  check('30 days: a bill that is a few days late still counts once', two.rows.filter(x => x.p === 'Gym').length === 1 && two.spent === 10 + 5 + 7 + 50 + 20, two.spent);
+  const none = win([t('2027-01-25', 'Shop', -7)]);
+  check('30 days: no payday inside still has one salary, and a bill that stopped is gone', none.start === '2026-12-27' && none.income === 100 && !none.rows.some(x => x.p === 'Gym') && none.rows.filter(x => x.p === 'Landlord').length === 1 && none.spent === 57, none);
   // Regular bills
   E.configure({ payday: 26, cats: { Home: { b: 'needs' }, Fun: { b: 'wants' } }, groups: {}, rules: [{ c: 'Salary', p: 'Boss' }, { c: 'Home', p: 'Landlord|Power|Licence' }, { c: 'Fun', p: '.' }] });
   const mon = i => `2026-${String(i).padStart(2, '0')}`;
@@ -611,6 +619,14 @@ async function records() {
     const bV = bi.page.locator('#view-money'), bB = bi.page.locator('#sheet-body');
     await bi.page.locator('#tabs [data-v=money]').tap(); await bi.page.waitForTimeout(300);
     check('A new month starts with the bills already set aside', /€868/.test(await bV.locator('.donut').innerText()), await bV.locator('.donut').innerText());
+    check('Money opens on the month', await bV.getByText('Month', { exact: true }).getAttribute('aria-pressed') === 'true');
+    await bV.getByText('30 days', { exact: true }).tap(); await bi.page.waitForTimeout(300);
+    const r30 = await bV.innerText();
+    check('30 days right after payday: one salary, each bill once', /24 Nov – 23 Dec/.test(r30) && /Earned\s*€2,500\s*Spent\s*€1,180\s*Kept\s*€1,320/.test(r30) && /€820\s*unspent/.test(r30) && !/a day/.test(r30), r30);
+    await shot(bi.page, 'money-30-days');
+    const wide = await sideways(bi.page);
+    check('30 days: nothing sticks out', !wide.length, wide);
+    await bV.getByText('Month', { exact: true }).tap(); await bi.page.waitForTimeout(300);
     await bV.locator('.donut path[data-n="Bills due"]').dispatchEvent('click'); await bi.page.waitForTimeout(300);
     check('Bills due lists each one', /Landlord\s*€900/.test(await bV.innerText()) && /Stream Co\s*€12/.test(await bV.innerText()), await bV.innerText());
     await shot(bi.page, 'money-bills');
@@ -620,6 +636,13 @@ async function records() {
     const bo = bi.writes.filter(w => w.table === 'money' && w.body.key === 'overrides').at(-1)?.body.value;
     check('A bill can be switched off', bo?.bill?.['Stream Co|Subscriptions'] === false && !/Stream Co\s*€12/.test(await bV.innerText()) && !bi.errors.length, [bo, bi.errors]);
     await bi.ctx.close();
+
+    const tiny = await open({ width: 320, height: 568, scheme: 'dark', prefs: { size: 3, theme: 'system' } });
+    await tiny.page.locator('#tabs [data-v=money]').tap(); await tiny.page.waitForTimeout(300);
+    await tiny.page.locator('#view-money').getByText('30 days', { exact: true }).tap(); await tiny.page.waitForTimeout(300);
+    const cut = await tiny.page.locator('#view-money .seg button').evaluateAll(l => l.filter(b => b.scrollWidth > b.clientWidth).map(b => b.innerText));
+    check('30 days fits the smallest screen with the biggest text', !cut.length && !(await sideways(tiny.page)).length && !tiny.errors.length, [cut, tiny.errors]);
+    await shot(tiny.page, 'money-30-days-small'); await tiny.ctx.close();
 
     // Money that only passes through
     const cfg = structuredClone(fake.money[0]); cfg.value.simple = { cats: cfg.value.cats, into: {}, side: ['Sublet'] };

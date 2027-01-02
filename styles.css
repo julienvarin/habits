@@ -225,7 +225,7 @@ button.line { width: 100%; text-align: left; } .line > .mut { display: flex; ali
 .pick b { white-space: nowrap; } .pick .when { flex: 1; } .pick small { display: flex; align-items: center; gap: 7px; color: var(--mut); font-size: 13.5px; }
 .pick .check { width: 24px; height: 24px; margin: 0; } .pick[aria-pressed=true] .check { border-color: transparent; } .pick[aria-pressed=true] .check::before, .pick[aria-pressed=true] .check .i { transform: scale(1); }
 .spot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
-.stepper b { text-align: center; } .stepper small { display: block; color: var(--mut); font-size: 13.5px; font-weight: 500; }
+.stepper.only { justify-content: center; min-height: 44px; } .stepper b { text-align: center; } .stepper small { display: block; color: var(--mut); font-size: 13.5px; font-weight: 500; }
 .stats.two { grid-template-columns: 1fr 1fr; }
 .donut { position: relative; max-width: 290px; margin: 0 auto; }
 .donut path { fill: none; stroke-width: 26; cursor: pointer; outline: 0; transition: stroke-width .3s var(--pop), opacity .2s; }
