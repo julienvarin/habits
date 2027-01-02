@@ -8,6 +8,7 @@ function show(v) {
   $('#top').hidden = v !== 'today';
   $$('#tabs button').forEach(b => { if (b.dataset.v === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   justDone.clear();
+  if (v === 'lists') { list = PLANNED; removing = false; }
   views[v].render();
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; haptic(); if (b.dataset.v === 'today' && view === 'today') goToday(); else show(b.dataset.v); });
@@ -62,7 +63,7 @@ function openSettings() {
 async function signOut() {
   await flush();
   if (queue.length) { toast("Go online first, so nothing is lost"); return; }
-  [CACHE, QUEUE, MONEY, 'home.extras.v1'].forEach(k => localStorage.removeItem(k));
+  [CACHE, QUEUE, MONEY, 'home.draft', 'home.extras.v1'].forEach(k => localStorage.removeItem(k));
   await auth.signOut();
   location.reload();
 }

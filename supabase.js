@@ -141,23 +141,25 @@
   const upsert = (path, body, schema) => req(path, { method: "POST", body, schema, prefer: "return=minimal,resolution=merge-duplicates" });
   const del = path => req(path, { method: "DELETE" });
 
-  // A field of a record in the Discogs collection; the `morning` function holds the key.
-  async function tag({ at, field, value }) {
-    const res = await fetch(URL + "/functions/v1/morning?source=tag", { method: "POST", headers: { ...(await window.auth.headers()), "Content-Type": "application/json" }, body: JSON.stringify({ ...at, field, value }) });
-    if (!res.ok) throw Object.assign(new Error("Discogs: HTTP " + res.status), { status: res.status });
+  // Changes outside our own database; the `morning` function holds the keys.
+  async function morning(source, body, name) {
+    const res = await fetch(URL + "/functions/v1/morning?source=" + source, { method: "POST", headers: { ...(await window.auth.headers()), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!res.ok) throw Object.assign(new Error(name + ": HTTP " + res.status), { status: res.status });
   }
 
   window.db = {
     async load() {
-      const [habits, entries, todos, tasks, repeats] = await Promise.all([
+      const [habits, entries, todos, tasks, repeats, times] = await Promise.all([
         all("/habits?select=*&archived=eq.false&order=sort_order.asc,created_at.asc"),
         all("/entries?select=habit_id,date&order=date.asc,habit_id.asc"),
         all("/todos?select=id,text,label,kind,done,created_at,done_at&order=created_at.asc,id.asc"),
         all("/tasks?select=id,day,text,done,done_at,position&deleted=eq.false&order=day.asc,position.asc,id.asc", "fortoday"),
         all("/prefs?select=key,value&key=like.repeat:*&value=not.is.null&order=key.asc"),
+        all("/prefs?select=key,value&key=like.time:*&value=not.is.null&order=key.asc"),
       ]);
       return { habits, entries: entries.map(e => e.habit_id + "|" + e.date), todos, tasks,
-        repeats: repeats.map(r => ({ ...JSON.parse(r.value), id: r.key.slice(7) })) };
+        times: Object.fromEntries(times.filter(r => r.key.startsWith("time:")).map(r => [r.key.slice(5), r.value])),
+        repeats: repeats.filter(r => r.key.startsWith("repeat:")).map(r => ({ ...JSON.parse(r.value), id: r.key.slice(7) })) };
     },
     money: () => all("/money?select=key,value&order=key.asc"),
     // Every write is an operation that is safe to repeat (see core.js).
@@ -171,7 +173,9 @@
         case "todoDel":  return del("/todos?id=eq." + id(op.id));
         case "habit":    return upsert("/habits", op.row);
         case "repeat":   return upsert("/prefs?on_conflict=key", { key: "repeat:" + op.id, value: op.v && JSON.stringify(op.v) });
-        case "tag":      return tag(op);
+        case "time":     return upsert("/prefs?on_conflict=key", { key: "time:" + op.id, value: op.v });
+        case "event":    return morning("event", { id: op.id, event: op.v }, "Calendar");
+        case "tag":      return morning("tag", { ...op.at, field: op.field, value: op.value }, "Discogs");
         case "money":    return upsert("/money", { key: op.k, value: op.v, updated_at: new Date().toISOString() });
       }
     },

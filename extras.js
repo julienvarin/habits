@@ -84,6 +84,7 @@ function eventsOn(ical, day) {
     if (!ds || (get('STATUS')[0] || {}).v === 'CANCELLED') continue;
     const s = parse(ds), de = get('DTEND')[0], rule = get('RRULE')[0], start = at0(s.date);
     const title = ((get('SUMMARY')[0] || {}).v || 'Busy').replace(/\\([,;\\])/g, '$1').replace(/\\n/gi, ' ');
+    if (/^habits[0-9a-f]+@/.test((get('UID')[0] || {}).v)) continue; // our own: already there as a task
     let on;
     if (rule) {
       on = repeatsOn(rule.v, start, day) && !get('EXDATE').some(x => x.v.split(',').some(v => dayKey(parse({ v }).date) === key))
