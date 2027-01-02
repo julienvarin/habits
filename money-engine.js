@@ -185,6 +185,20 @@
     return hit ? hit.pot : 'Other savings';
   }
 
+  function totals(rows) {
+    const cats = {}; for (const k in CATS) cats[k] = 0;
+    let income = 0, moved = 0, needs = 0, wants = 0;
+    const pots = {}, side = {};
+    for (const t of rows) {
+      if (t.c === 'Salary' || t.c === 'Other income') income += t.a;
+      else if (t.c === 'To savings') { const p = potOf(t); if (p) { pots[p] = (pots[p] || 0) - t.a; moved -= t.a; } }
+      else if (CATS[t.c]) cats[t.c] -= t.a;
+      else if (api.SIDE.includes(t.c)) side[t.c] = (side[t.c] || 0) + t.a;
+    }
+    for (const k in cats) if (CATS[k].b === 'needs') needs += cats[k]; else wants += cats[k];
+    return { cats, income, needs, wants, moved, pots, side, spent: needs + wants, kept: income - needs - wants };
+  }
+
   function build(rows, o) {
     const tx = rows.map(t => ({ ...t, ...classify(t, o), m: normName(t.p), k: txKey(t) }));
     for (const k in CATS) CATS[k].b = (o.bucket && o.bucket[k]) || BASE[k].b;
@@ -218,17 +232,7 @@
       m.partial = !next;
       m.end = next ? addDays(next.start, -1) : last > m.start ? last : m.start;
       m.rows = tx.filter(t => t.in === i);
-      const cats = {}; for (const k in CATS) cats[k] = 0;
-      let income = 0, moved = 0, needs = 0, wants = 0;
-      const pots = {}, side = {};
-      for (const t of m.rows) {
-        if (t.c === 'Salary' || t.c === 'Other income') income += t.a;
-        else if (t.c === 'To savings') { const p = potOf(t); if (p) { pots[p] = (pots[p] || 0) - t.a; moved -= t.a; } }
-        else if (CATS[t.c]) cats[t.c] -= t.a;
-        else if (api.SIDE.includes(t.c)) side[t.c] = (side[t.c] || 0) + t.a;
-      }
-      for (const k in cats) if (CATS[k].b === 'needs') needs += cats[k]; else wants += cats[k];
-      Object.assign(m, { cats, income, needs, wants, moved, pots, side, spent: needs + wants, kept: income - needs - wants });
+      Object.assign(m, totals(m.rows));
     });
     // Paid early this time last year (December, usually)? Expect the same day.
     months.forEach(m => {
@@ -331,9 +335,26 @@
     }).filter(Boolean).map(({ m, t, v }) => ({ m, t, v })).sort((x, y) => y.v - x.v);
   }
 
+  // The last 30 days we have payments for, shaped like a finished month. Payday and bills drift, so 30 days can hold two
+  // of one or none: the latest salary and the latest payment of each monthly bill count, once, wherever they fall.
+  function recent(model, n = 30) {
+    const end = model.last, start = addDays(end, 1 - n), once = new Set(), skip = new Set();
+    const pay = model.months.at(-1).rows.filter(t => t.c === 'Salary').reduce((x, t) => (x && x.a >= t.a ? x : t), null);
+    model.tx.forEach(t => { if (t.c === 'Salary') skip.add(t); });
+    if (pay) once.add(pay);
+    for (const b of model.bills.filter(b => b.step === 1)) {
+      const now = b.slots.get(b.end), before = b.slots.get(b.end - 1);
+      const s = before && before.n > 1 && now.v <= b.v * 0.75 ? b.end - 1 : b.end; // paid in parts, and the rest is still to come
+      const stopped = dt(end) - slotDay(b.end + 1, b.day) > LATE * 864e5;
+      b.rows.forEach(t => { skip.add(t); if (slotOf(t.d, b.day) === s && (!stopped || t.d >= start)) once.add(t); });
+    }
+    const rows = model.tx.filter(t => once.has(t) || (!skip.has(t) && t.d >= start && t.d <= end));
+    return { id: 'recent', start, end, partial: false, rows, ...totals(rows) };
+  }
+
   const pack = t => [t.d, t.p, t.a, t.type, t.r, t.cur, t.iban || ''];
   const unpack = ([d, p, a, type, r, cur, iban]) => ({ d, p, a, type, r, cur, iban: iban || '' });
 
-  const api = { CATS, SIDE: [], CLAIM: {}, WHY: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, billKey, fmtDay, span, addDays, pack, unpack };
+  const api = { CATS, SIDE: [], CLAIM: {}, WHY: {}, claimable, configure, readN26, fresh, build, unsure, median, payday, billsDue, recent, billKey, fmtDay, span, addDays, pack, unpack };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MoneyEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

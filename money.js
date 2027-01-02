@@ -199,13 +199,15 @@ function stepper(ms, i) {
     el('b', null, ms[i].long, el('small', null, `${E.fmtDay(ms[i].start)} – ${ms[i].partial ? 'payday' : E.fmtDay(ms[i].end)}`)),
     el('button', { class: 'round', 'aria-label': 'Next month', disabled: i === ms.length - 1, html: ICON.right, onclick: () => go(1) }));
 }
-function drawMonth(ms) {
-  const i = ms.findIndex(m => m.id === mSel), m = ms[i], p = plan(ms, i), base = ms.slice(Math.max(0, i - 6), i);
+// Salary to salary, or the last 30 days next to the usual month.
+function drawMonth(ms, recent) {
+  const i = ms.findIndex(m => m.id === mSel), m = recent ? E.recent(M.model) : ms[i], p = recent ? plan([m], 0) : plan(ms, i);
+  const base = recent ? ms.filter(x => !x.partial).slice(-6) : ms.slice(Math.max(0, i - 6), i);
   const show = ms.slice(-12), hi = Math.max(...show.map(x => Math.max(x.income, x.spent)));
   const age = E.span(M.model.last, dayKey(today()));
-  const n = toSort().length, old = age >= STALE || m.pending, paid = m.partial && !m.pending && p.days <= 5;
+  const n = toSort().length, old = age >= STALE || ms.at(-1).pending && (recent || m.pending), paid = m.partial && !m.pending && p.days <= 5;
   return [
-    stepper(ms, i),
+    recent ? el('div', { class: 'stepper only' }, el('b', null, `${E.fmtDay(m.start)} – ${E.fmtDay(m.end)}`)) : stepper(ms, i),
     el('div', { class: 'card' }, donut(m, p),
       slice === 'Bills due' ? el('div', { class: 'inside' }, p.due.map(x => el('button', { class: 'pay', onclick: () => openPayment(x.t) }, el('span', null, x.m), el('b', null, eur(x.v)))))
         : el('div', { class: 'stats' }, [['Earned', m.income], ['Spent', m.spent], ['Kept', m.kept]].map(([a, b]) => el('div', null, el('span', null, a), el('b', { class: b < 0 ? 'neg' : '' }, eur(b)))))),
@@ -215,7 +217,7 @@ function drawMonth(ms) {
       n > 0 && el('button', { class: 'pill', onclick: openSort }, 'To sort', el('b', null, n))),
     m.spent !== 0 && el('div', { class: 'card' }, whereItWent(m, base)),
     sideCards(m),
-    el('div', { class: 'card' }, columns(show, (x, X0, w, y) => bar(X0, w, y(0), y(x.needs), '--needs') + bar(X0, w, y(x.needs) - 1.5, y(x.spent), '--wants') + mark(X0, w, y(x.income)), hi, 0),
+    !recent && el('div', { class: 'card' }, columns(show, (x, X0, w, y) => bar(X0, w, y(0), y(x.needs), '--needs') + bar(X0, w, y(x.needs) - 1.5, y(x.spent), '--wants') + mark(X0, w, y(x.income)), hi, 0),
       el('p', { class: 'legend' }, el('i', { style: 'background:var(--needs)' }), 'Needs', el('i', { style: 'background:var(--wants)' }), 'Wants', el('i', { class: 'dash' }), 'Earned')),
   ];
 }
@@ -373,7 +375,7 @@ function renderMoney() {
   const head = el('header', { class: 'page-head' }, el('h1', null, 'Money'), M.loaded && el('button', { class: 'round', 'aria-label': 'Money settings', onclick: openMoneySettings, html: svg('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>') }));
   const ms = M.loaded ? M.model.months : [];
   moneyEl.replaceChildren(el('div', { class: 'inner' }, head,
-    ms.length ? [segmented([['month', 'Month'], ['savings', 'Savings']], mTab, v => { mTab = v; renderMoney(); moneyEl.scrollTop = 0; }), mTab === 'month' ? drawMonth(ms) : drawSavings(ms)]
+    ms.length ? [segmented([['month', 'Month'], ['recent', '30 days'], ['savings', 'Savings']], mTab, v => { mTab = v; slice = null; renderMoney(); moneyEl.scrollTop = 0; }), mTab === 'savings' ? drawSavings(ms) : drawMonth(ms, mTab === 'recent')]
       : el('p', { class: 'hint' }, M.tried ? "Can't load your payments right now" : 'Loading…')));
   moneyEl.scrollTop = top;
 }
