@@ -4,15 +4,20 @@
 //   GET /functions/v1/morning?source=record&seed=20261224    record of the day
 //   POST /functions/v1/morning?source=tag                    fill in a field of that record on Discogs
 //
+//   POST /functions/v1/morning?source=event                  a planned task becomes, changes or leaves as an event
+//
 // Callers must be signed in as an allowed user (see is_owner() in schema.sql).
 //
 // Secrets (set by the deploy workflow from the GitHub secrets, see README):
 //   ICAL_URL         Google Calendar "Secret address in iCal format"
 //   DISCOGS_USERNAME, DISCOGS_TOKEN  whose collection to pick from. The token can change
 //                    the account, so it must never reach the website.
+//   GOOGLE_CALENDAR_ID  the calendar to write to: for your main one, your Google address
+//   GOOGLE_SERVICE_ACCOUNT  the whole JSON key of a Google service account that calendar is shared with
 //   ALLOWED_ORIGINS  optional, comma-separated, e.g. "https://julienvarin.github.io"
 
 import { isOwner } from '../_shared/owner.ts';
+import { googleToken, saveEvent } from './calendar.js';
 import { pickRecord, tagRecord } from './record.js';
 
 const USER_AGENT = 'habits-morning (github.com/julienvarin/habits)';
@@ -88,12 +93,38 @@ async function handleTag(req: Request): Promise<Response> {
   return json(req, { ok: status === 200 }, status);
 }
 
+async function handleEvent(req: Request): Promise<Response> {
+  const id = Deno.env.get('GOOGLE_CALENDAR_ID'), key = Deno.env.get('GOOGLE_SERVICE_ACCOUNT');
+  if (!id || !key) return json(req, { error: 'not_configured' }, 422);
+  let token = '';
+  try { token = await googleToken({ account: JSON.parse(key), fetch }); } catch (e) {
+    const s = (e as { status?: number }).status;
+    console.error((e as Error).message);
+    // A refused or broken key won't work next time either; anything else is worth another try.
+    return json(req, { error: 'Google sign-in' }, (s && s < 500 && s !== 429) || e instanceof SyntaxError || (e as Error).name === 'DataError' ? 422 : 503);
+  }
+  const base = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(id.trim())}/events`;
+  const call = async (path: string, init: RequestInit) => {
+    const r = await fetch(base + path, { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000) });
+    if (!r.ok && r.status !== 404 && r.status !== 410) console.error(`Calendar ${init.method}: HTTP ${r.status}`);
+    return r;
+  };
+  const status = await saveEvent({ call, body: await req.json().catch(() => null) });
+  return json(req, { ok: status === 200 }, status);
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: corsHeaders(req) });
   const params = new URL(req.url).searchParams;
   try {
     if (!(await isOwner(req))) return json(req, { error: 'Not signed in' }, 401);
-    if (req.method === 'POST') return params.get('source') === 'tag' ? await handleTag(req) : json(req, { error: 'unknown source' }, 400);
+    if (req.method === 'POST') {
+      switch (params.get('source')) {
+        case 'tag':      return await handleTag(req);
+        case 'event':    return await handleEvent(req);
+        default:         return json(req, { error: 'unknown source' }, 400);
+      }
+    }
     switch (params.get('source')) {
       case 'ical':       return await handleIcal(req);
       case 'record':     return await handleRecord(req, params);

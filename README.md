@@ -57,6 +57,19 @@ The GitHub Pages workflow deploys both once these repo secrets exist
   passed to the function only, never to the website
 - `SUPABASE_URL`: already used for `config.js`
 
+### Planned tasks in Google Calendar
+
+Once, for the calendar the tasks should go to:
+
+1. https://console.cloud.google.com: make a project, turn on the **Google Calendar API**, then
+   IAM & Admin → Service Accounts → create one (no roles needed) → Keys → Add key → JSON.
+2. Google Calendar on a computer → Settings → your calendar → Share with specific people →
+   add the service account's address (`…@….iam.gserviceaccount.com`) with "Make changes to events".
+3. Supabase → Edge Functions → Secrets: `GOOGLE_CALENDAR_ID` (for your main calendar, your Google
+   address) and `GOOGLE_SERVICE_ACCOUNT` (everything in the JSON file). Then delete the file.
+
+Without these the tasks still work, and the app says it couldn't reach your calendar.
+
 Manual alternative:
 
 ```sh

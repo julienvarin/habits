@@ -142,8 +142,36 @@ async function records() {
   check('A shop you want asked comes back one payment at a time, with a guess', ask.length === 2 && ask.every(g => g.each && g.rows.length === 1 && g.guess === 'Sport'), ask);
 }
 
+// Planned tasks as Google events, on an invented calendar that behaves like Google's.
+async function calendar() {
+  const { saveEvent, eventId, googleToken } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'supabase/functions/morning/calendar.js'), 'utf8')));
+  const google = (fail) => { const all = {}, log = []; return { all, log, call: async (p, o) => {
+    log.push(o.method + p); if (fail) return { ok: false, status: fail[0], text: async () => fail[1] || '' };
+    const id = p.slice(1), b = o.body && JSON.parse(o.body), say = status => ({ ok: status < 300, status, text: async () => '' });
+    if (o.method === 'POST') { if (all[b.id]) return say(409); all[b.id] = b; return say(200); }
+    if (!all[id]) return say(404);
+    if (o.method === 'DELETE') { if (all[id].status === 'cancelled') return say(410); all[id].status = 'cancelled'; return say(204); }
+    Object.assign(all[id], b); return say(200);
+  } }; };
+  const ev = { text: 'Call', day: '2026-12-31', time: '23:30', tz: 'Europe/Berlin' }, g = google(), put = (event, id = 'td-l1') => saveEvent({ call: g.call, body: { id, event } }), one = () => g.all[eventId('td-l1')];
+  check('Event: made once, one hour, also past midnight', await put(ev) === 200 && await put(ev) === 200 && Object.keys(g.all).length === 1 && one().start.dateTime === '2026-12-31T23:30:00' && one().end.dateTime === '2027-01-01T00:30:00' && one().end.timeZone === 'Europe/Berlin', g.all);
+  check('Event: its id is one Google accepts', /^[a-v0-9]{5,1024}$/.test(eventId('td-l1')) && eventId('a') !== eventId('b'));
+  one().location = 'Here'; await put({ ...ev, time: '08:00' });
+  check('Event: moving it keeps what was added in Google', one().start.dateTime === '2026-12-31T08:00:00' && one().location === 'Here');
+  check('Event: removed, twice is fine, and Undo brings it back', await put(null) === 200 && await put(null) === 200 && one().status === 'cancelled' && await put(ev) === 200 && one().status === 'confirmed' && await put(null, 'never') === 200);
+  const fails = await Promise.all([[429], [500], [403, 'rateLimitExceeded'], [403, 'forbidden'], [401]].map(f => saveEvent({ call: google(f).call, body: { id: 'a', event: ev } })));
+  check('Event: busy means later, refused means no', fails.join() === '503,503,503,422,422', fails);
+  const quiet = google(), odd = await Promise.all([null, {}, { id: '../x', event: ev }, { id: 'a' }, ...[{ day: '2026-02-30' }, { time: '24:00' }, { text: ' ' }, { text: 'x'.repeat(1001) }, { tz: 'a b' }, { day: 5 }].map(p => ({ id: 'a', event: { ...ev, ...p } }))].map(body => saveEvent({ call: quiet.call, body })));
+  check('Event: odd requests never reach Google', odd.every(s => s === 400) && !quiet.log.length, odd);
+  const { privateKey, publicKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048 }); let asked;
+  const token = await googleToken({ account: { client_email: 'robot@example.com', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }, fetch: async (u, o) => { asked = o.body.get('assertion').split('.'); return { ok: true, json: async () => ({ access_token: 'T' }) }; } });
+  const claims = JSON.parse(Buffer.from(asked[1], 'base64url'));
+  check('Event: signs in as the robot, for events only', token === 'T' && claims.iss === 'robot@example.com' && /calendar\.events$/.test(claims.scope) && require('crypto').verify('sha256', Buffer.from(asked[0] + '.' + asked[1]), publicKey, Buffer.from(asked[2], 'base64url')));
+}
+
 (async () => {
   await records();
+  await calendar();
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const home = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch();
@@ -159,6 +187,7 @@ async function records() {
       if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } });
       if (u.searchParams.get('source') === 'record') { net.picked = (net.picked || 0) + 1; return json(r, d.record); }
       if (u.searchParams.get('source') === 'tag') { writes.push({ table: 'discogs', method: q.method(), body: q.postDataJSON() }); return json(r, {}, net.discogs || 200); }
+      if (u.searchParams.get('source') === 'event') { writes.push({ table: 'google', method: q.method(), body: q.postDataJSON() }); return json(r, {}, net.google || 200); }
       if (u.origin === 'https://www.youtube.com') return r.fulfill({ contentType: 'text/html', body: fake.youtube });
       if (u.pathname.endsWith('/functions/v1/morning')) return r.fulfill({ status: 200, contentType: 'text/calendar', headers: { 'Access-Control-Allow-Origin': '*' }, body: d.ical });
       if (u.hostname.startsWith('geocoding')) return json(r, { results: [{ latitude: 52.5, longitude: 13.4 }] });
@@ -190,7 +219,7 @@ async function records() {
     page.on('pageerror', e => errors.push(e.message));
     await page.clock.install({ time: new Date(now) });
     await page.goto(home);
-    await page.waitForSelector('.pane:nth-child(2) .tile, .pane:nth-child(2) .add');
+    await page.waitForSelector('.pane:nth-child(2) .head');
     // Loaded and drawn, however slow the machine is.
     await page.waitForFunction(() => S.ready && M.tried && localStorage.getItem('home.extras.v1'), null, { timeout: 20000 });
     await page.waitForTimeout(900);
@@ -214,7 +243,8 @@ async function records() {
     const a = await open(), { page, pane } = a;
     await shot(page, 'today');
     check('Today shows every habit', await pane.locator('.tile').count() === 8, await pane.locator('.tile').count());
-    check('Today shows the tasks', await pane.locator('.task').count() === 3);
+    check('Today shows the tasks in the day, and no list or Add under the habits', await pane.locator('.events .task').count() === 3 && await pane.locator('.tasks, .add').count() === 0);
+    check('The day is above the habits', await pane.evaluate(n => n.querySelector('.events').getBoundingClientRect().bottom <= n.querySelector('.tiles').getBoundingClientRect().top));
     check('Calendar shows', (await pane.locator('.events').innerText()).includes('Dentist'));
 
     check('Record of the day shows', (await pane.locator('.record').innerText()).includes('Example Record'));
@@ -228,12 +258,6 @@ async function records() {
 
     const box = await pane.locator('.tile-img').evaluateAll(l => l.map(n => { const r = n.getBoundingClientRect(), i = n.firstChild; return Math.abs(r.width - r.height) < 1 && getComputedStyle(n).paddingTop === '0px' && getComputedStyle(i).position === 'absolute'; }));
     check('Habit tiles are square, whatever is inside', box.length === 8 && box.every(Boolean), box);
-
-    const add = pane.locator('.add input');
-    await add.fill('<b>odd & "quoted"</b>'); await add.press('Enter');
-    await page.waitForTimeout(400);
-    check('A new task is saved', wrote(a, 'tasks', w => w.body.text === '<b>odd & "quoted"</b>' && w.body.day === fake.day(0)));
-    check('Text is never read as HTML', await pane.locator('.task b').count() === 0);
 
     await page.locator('#btn-next').tap(); await page.waitForTimeout(1200);
     check('Next day opens', (await page.locator('.pane:not([inert]) h1').innerText()) === 'Tomorrow');
@@ -255,10 +279,7 @@ async function records() {
   // --- At a glance: next event and money
   groups.push(async () => {
     const a = await open(), { page, pane } = a, text = () => pane.locator('.glance').innerText();
-    check('Glance skips what is over and shows what is next', /14:30\s*Dentist/.test(await text()) && !/Stand-up/.test(await text()), await text());
     check('Glance shows money per day', /€165\s*a day/.test(await text()), await text());
-    await pane.locator('[data-go=events]').tap(); await page.waitForTimeout(900);
-    check('Tapping the event shows the calendar', await pane.locator('.events').evaluate(n => { const r = n.getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight - 80; }));
     await page.locator('#btn-next').tap(); await page.waitForTimeout(1200);
     check('Other days have no glance', await page.locator('.pane:not([inert]) .glance').count() === 0);
     await page.locator('#btn-today').tap(); await page.waitForTimeout(1200);
@@ -267,23 +288,20 @@ async function records() {
     check('No errors at a glance', !a.errors.length, a.errors);
     await a.ctx.close();
 
-    const long = await open({ width: 320, height: 568, data: { ical: fake.ical.replace('Dentist', 'A very long appointment name <i>that</i> keeps going and going') } });
+    const long = await open({ width: 320, height: 568, prefs: { size: 3 }, data: { ical: fake.ical.replace('Dentist', 'A very long appointment name <i>that</i> keeps going and going') } });
     const badly = await sideways(long.page);
-    check('A long event name is cut, money stays visible', !badly.length && await long.pane.locator('[data-go=money]').evaluate(n => n.getBoundingClientRect().right <= innerWidth) && await long.pane.locator('.glance i').count() === 0, badly);
-    check('A long event name does not cover its time', await long.pane.locator('[data-go=events] b').evaluate(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= b.nextElementSibling.getBoundingClientRect().left));
+    check('A long event name wraps, never as HTML', !badly.length && await long.pane.locator('.events i').count() === 0, badly);
     await shot(long.page, 'today-long-event');
     await long.ctx.close();
-    const allDay = fake.ical.replace('END:VCALENDAR', 'BEGIN:VEVENT\r\nUID:run\r\nDTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261225\r\nSUMMARY:Easy run\r\nEND:VEVENT\r\nEND:VCALENDAR');
-    const run = await open({ data: { ical: allDay } });
-    check('A timed event comes before an all-day one', /14:30/.test(await run.pane.locator('.glance').innerText()));
+    const allDay = fake.ical.replace('END:VCALENDAR', 'BEGIN:VEVENT\r\nUID:run\r\nDTSTART;VALUE=DATE:20261224\r\nDTEND;VALUE=DATE:20261225\r\nSUMMARY:Easy run\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:habits7431@google.com\r\nDTSTART:20261224T180000\r\nSUMMARY:Our own event\r\nEND:VEVENT\r\nEND:VCALENDAR');
+    const run = await open({ data: { ical: allDay, prefs: [{ key: 'time:t1', value: '18:00' }] } }), day = () => run.pane.locator('.events > div').evaluateAll(l => l.map(n => n.innerText.replace(/\s+/g, ' ').trim()).join('|'));
+    check('A busy day starts at what is still to come, and says how much more', /^• Easy run\|14:30 Dentist\|18:00 Call the plumber\|19:00 Dinner with friends\|• Send/.test(await day()) && /\+2/.test(await run.pane.locator('.more').innerText()), await day());
+    await shot(run.page, 'today-busy');
+    await run.pane.locator('.more').tap(); await run.page.waitForTimeout(200);
+    check('One tap shows the whole day, in order', /^• Easy run\|08:00 Stand-up\|14:30 Dentist\|18:00 Call the plumber\|19:00/.test(await day()), await day());
+    check('A task is not there again as its own event', !/Our own event/.test(await run.pane.innerText()));
+    check('What is over is grey', await run.pane.locator('.events .over').allInnerTexts().then(l => l.length === 1 && /Stand-up/.test(l[0])));
     await run.ctx.close();
-    const rest = await open({ now: '2026-12-24T20:00:00+01:00', data: { ical: allDay } });
-    check('With no timed event left, the all-day one shows', /Easy run/.test(await rest.pane.locator('.glance').innerText()), await rest.pane.locator('.glance').innerText());
-    await shot(rest.page, 'today-all-day');
-    await rest.ctx.close();
-    const late = await open({ now: '2026-12-24T22:00:00+01:00' });
-    check('Evening: finished events leave the glance', await late.pane.locator('[data-go=events]').count() === 0);
-    await late.ctx.close();
     const old = await open({ data: { money: fake.money.slice(0, -1) } });
     check('Old payments: says so, gives no number', /days old/.test(await old.pane.locator('.glance').innerText()) && !/€/.test(await old.pane.locator('.glance').innerText()));
     await old.ctx.close();
@@ -296,15 +314,92 @@ async function records() {
   groups.push(async () => {
     const a = await open(), { page } = a;
     await page.locator('#tabs [data-v=lists]').tap(); await page.waitForTimeout(300);
-    await page.locator('.pill', { hasText: 'Home' }).tap();
-    await page.locator('.item .sun').first().tap(); await page.waitForTimeout(400);
-    check('The sun sends a list item to Today', wrote(a, 'tasks', w => w.body.id === 'td-l1' && w.body.day === fake.day(0)));
+    const pills = () => page.locator('.pills .pill').evaluateAll(l => l.map(n => n.firstChild.textContent.trim() || '+').join());
+    const L = page.locator('#view-lists'), chosen = () => L.locator('.pill[aria-pressed=true]').innerText();
+    check('Planned first and selected, then Groceries', /^Planned,Groceries,/.test(await pills()) && /^Planned/.test(await chosen()), await pills());
+    check('Planned has what is missed, today and tomorrow, in order', await L.locator('.item .text').allInnerTexts().then(l => l.join()) === 'Book train tickets,Call the plumber,Send the invoice,Pick up the parcel,Water the plants', await L.locator('.item').allInnerTexts());
+    await shot(page, 'lists-planned');
+    // A new task: today at 18:00 unless told otherwise
+    const add = L.locator('.add input'), google = () => a.writes.filter(w => w.table === 'google').at(-1)?.body;
+    await add.tap(); await add.fill('<b>odd & "quoted"</b>'); await page.waitForTimeout(100); await shot(page, 'lists-add');
+    check('Adding offers a day and a time, 18:00 today', await L.locator('.plan .chip[aria-pressed=true]').allInnerTexts().then(l => l.join()) === 'Today,18:00');
+    await add.press('Enter'); await page.waitForTimeout(400);
+    const made = a.writes.find(w => w.table === 'tasks' && /odd/.test(w.body.text));
+    check('A new task is saved with its day and time', made?.body.day === fake.day(0) && wrote(a, 'prefs', w => w.body.key === 'time:' + made.body.id && w.body.value === '18:00'));
+    check('and becomes an event', JSON.stringify(google()) === JSON.stringify({ id: made.body.id, event: { text: '<b>odd & "quoted"</b>', day: fake.day(0), time: '18:00', tz: 'Europe/Berlin' } }), google());
+    check('Text is never read as HTML', await L.locator('.item b').count() === 0);
+    check('The next one can be typed at once', await add.evaluate(n => n === document.activeElement && !n.value));
+    await add.fill('Later'); await L.locator('.chip', { hasText: 'Tomorrow' }).tap(); await L.locator('.chip', { hasText: '20:00' }).tap();
+    check('Choosing keeps the text and the keyboard', await add.inputValue() === 'Later' && await add.evaluate(n => n === document.activeElement));
+    await L.locator('.adder .mini').tap(); await page.waitForTimeout(400);
+    check('Another day and time', google().event.day === fake.day(1) && google().event.time === '20:00', google());
+    await add.fill('Sometime'); await L.locator('.chip', { hasText: 'No day' }).tap(); await add.press('Enter'); await page.waitForTimeout(400);
+    check('No day: a plain item in Inbox, no event', wrote(a, 'todos', w => w.body.text === 'Sometime' && !w.body.label) && google().event.text === 'Later');
+    await add.fill('Half typed'); await page.locator('h1', { hasText: 'Lists' }).tap(); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(500);
+    await page.reload(); await page.waitForTimeout(900); await page.locator('#tabs [data-v=lists]').tap(); await page.waitForTimeout(200);
+    check('What is half typed survives a restart', await add.inputValue() === 'Half typed');
+    await add.fill(''); await page.evaluate(() => document.activeElement.blur()); await page.waitForTimeout(400);
+    // An item that gets a day
+    await L.locator('.pill', { hasText: 'Home' }).tap();
+    check('A new item in a list has no day by itself', await L.locator('.plan .chip[aria-pressed=true]').first().evaluate(n => n.textContent) === 'No day');
+    await L.locator('.item .when').first().tap(); await page.waitForTimeout(500);
+    const S_ = page.locator('#sheet'); await S_.locator('.chip', { hasText: 'Tomorrow' }).tap(); await page.waitForTimeout(400); await shot(page, 'plan-sheet');
+    check('A list item can get a day, 18:00 by default', wrote(a, 'tasks', w => w.body.id === 'td-l1' && w.body.day === fake.day(1)) && google().id === 'td-l1' && google().event.time === '18:00', google());
+    await S_.locator('input[type=date]').fill('2027-01-09'); await S_.locator('input[type=time]').fill('07:15'); await page.waitForTimeout(400);
+    check('Any other day and time', google().event.day === '2027-01-09' && google().event.time === '07:15', google());
+    await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
+    check('It stays in its list and says when', /Fix the lamp\s*9 Jan 07:15/.test(await L.locator('.item').first().innerText()), await L.locator('.item').first().innerText());
+    await L.locator('.item-main').first().tap(); await page.waitForTimeout(400);
+    check('Ticking it ticks both', wrote(a, 'tasks', w => w.body.id === 'td-l1' && w.body.done) && wrote(a, 'todos', w => w.body.id === 'l1' && w.body.done));
+    await L.locator('.item-main').first().tap(); await L.locator('.item .when').first().tap(); await page.waitForTimeout(500);
+    await S_.locator('.chip', { hasText: 'No day' }).tap(); await page.waitForTimeout(400); await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
+    check('No day again: the event goes, the item stays', google().id === 'td-l1' && google().event === null && await L.locator('.item', { hasText: 'Fix the lamp' }).count() === 1, google());
+    // Removing a list
+    const hold = async n => { const b = await n.boundingBox(); await page.mouse.move(b.x + 20, b.y + 20); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.waitForTimeout(150); };
+    await hold(L.locator('.pill', { hasText: 'Home' }));
+    check('Holding a pill shows crosses, not on Planned, Groceries or Inbox', await L.locator('.drop:visible').count() === 1 && await L.locator('[aria-label="Remove Home"]').isVisible());
+    await shot(page, 'lists-remove');
+    await L.locator('[aria-label="Remove Home"]').tap(); await page.waitForTimeout(400);
+    check('The cross removes the list, its items go to Inbox', !/Home/.test(await pills()) && a.d.todos.filter(t => ['l1', 'l2'].includes(t.id)).every(t => !t.label) && /^Planned/.test(await chosen()), await pills());
+    await page.locator('#toast button').tap(); await page.waitForTimeout(400);
+    check('Undo brings the list and its items back', /Home/.test(await pills()) && a.d.todos.filter(t => ['l1', 'l2'].includes(t.id)).every(t => t.label === 'Home'));
+    await page.locator('h1', { hasText: 'Lists' }).tap(); await page.waitForTimeout(100);
+    check('A tap elsewhere puts the crosses away', await L.locator('.drop:visible').count() === 0);
+    await L.locator('.pill', { hasText: 'Home' }).tap(); await page.locator('#tabs [data-v=today]').tap(); await page.locator('#tabs [data-v=lists]').tap();
+    check('Coming back starts at Planned', /^Planned/.test(await chosen()));
     await shot(page, 'lists');
     await page.locator('#tabs [data-v=money]').tap(); await page.waitForTimeout(500);
     check('Money shows what is left', /left to spend/.test(await page.locator('#view-money').innerText()));
     await shot(page, 'money');
     check('No errors on Lists and Money', !a.errors.length, a.errors);
     await a.ctx.close();
+
+    // Twelve lists and big text: all in view sideways
+    const names = ['Shoes', 'Movies', 'Groceries', 'Gifts', 'Home', 'Books', 'Music', 'Clothes', 'Websites', 'Travel', 'A list with quite a long name', 'Garden'];
+    const todos = names.map((n, i) => ({ id: 'n' + i, text: 'Something', label: n, kind: 'list', done: false, created_at: i, done_at: null }));
+    for (const [name, o] of [['lists-many', {}], ['lists-many-small', { width: 320, height: 568, prefs: { size: 3 }, scheme: 'dark' }]]) {
+      const b = await open({ ...o, data: { todos } });
+      await b.page.locator('#tabs [data-v=lists]').tap(); await b.page.waitForTimeout(200);
+      const bad = await sideways(b.page);
+      check(`Every list shows without scrolling sideways: ${name}`, !bad.length && await b.page.locator('.pill-box').count() === 13 && await b.page.locator('.pills').evaluate(n => n.scrollWidth <= n.clientWidth), bad);
+      await shot(b.page, name);
+      await b.page.locator('.add input').focus(); await b.page.waitForTimeout(200);
+      check(`The days stay above the keyboard: ${name}`, await b.page.locator('.adder').evaluate(n => n.getBoundingClientRect().top < innerHeight * .35));
+      check(`Picking a day fits too: ${name}`, !(await sideways(b.page)).length); await shot(b.page, name + '-add');
+      await b.ctx.close();
+    }
+
+    // Google not answering, or saying no
+    const g = await open(), tell = id => g.page.evaluate(id => { commit(...taskOps({ id, text: 'x', done: false, done_at: null }, { day: dayKey(today()), position: 0 }, '18:00')); setTick(S.habits[1], dayKey(today()), !ticked(S.habits[1], dayKey(today()))); }, id);
+    g.net.google = 503; await tell('e1'); await g.page.waitForTimeout(500);
+    check('Google away: the rest is saved, the event waits', wrote(g, 'entries', () => true) && await g.page.evaluate(() => queue.map(q => q.t).join()) === 'event');
+    g.net.google = 200; await g.page.evaluate(() => flush()); await g.page.waitForTimeout(300);
+    check('and goes out later', await g.page.evaluate(() => queue.length) === 0);
+    g.net.google = 422; await tell('e2'); await g.page.waitForTimeout(400);
+    check('Google says no: it tells you, the task stays', /calendar/.test(await g.page.locator('#toast').innerText()) && await g.page.evaluate(() => queue.length === 0 && S.tasks.some(t => t.id === 'e2')));
+    await g.ctx.close();
+    const ev = await open({ now: '2026-12-24T20:10:00+01:00' });
+    check('After 18:00 a task for today gets the next hour', await ev.page.evaluate(() => usualTime(dayKey(today())) + usualTime('2026-12-25')) === '21:0018:00'); await ev.ctx.close();
   });
 
   // --- Record: plays inside the app
@@ -407,7 +502,7 @@ async function records() {
   // --- After midnight it is still the evening before, until 4:00
   groups.push(async () => {
     const a = await open({ now: '2026-12-25T00:12:00+01:00' });
-    check('After midnight, Today is still the 24th', /24 Dec/.test(await a.pane.locator('.head').innerText()) && await a.pane.locator('[data-go=events]').count() === 0, await a.pane.locator('.head').innerText());
+    check('After midnight, Today is still the 24th', /24 Dec/.test(await a.pane.locator('.head').innerText()) && await a.pane.locator('.events > div:not(.over):not(.task)').count() === 0, await a.pane.locator('.head').innerText());
     await a.pane.locator('.tile').first().tap(); await a.page.waitForTimeout(400);
     check('and a tick counts for the 24th', wrote(a, 'entries', w => w.body?.date === fake.day(0)));
     await a.ctx.close();
@@ -422,11 +517,8 @@ async function records() {
     await page.locator('#btn-prev').tap(); await page.waitForTimeout(1200);
     await pane.locator('.tile').nth(4).tap();
     await pane.locator('.tile[aria-label=Gym]').tap();
-    await pane.locator('.add input').fill('Post the letter'); await pane.locator('.add input').press('Enter');
     await page.locator('#btn-next').tap(); await page.waitForTimeout(1200);
-    const left = await pane.locator('.left').innerText();
     check('Ticked yesterday: Catch up no longer asks', await pane.locator('.left-habits [aria-label^="Music"]').count() === 0);
-    check('Added yesterday: Catch up shows it', /Post the letter/.test(left), left);
     const gym = await pane.locator('.tile[aria-label=Gym]').innerText(), real = await page.evaluate(() => { const h = S.habits.find(x => x.name === 'Gym'); return `${weekCount(h, mondayOf(today()))}/3`; });
     check('Ticked yesterday: the week count follows', gym.includes(real), [gym, real]);
     check('No errors across days', !a.errors.length, a.errors);
@@ -462,7 +554,8 @@ async function records() {
     const before = await open({ now: '2026-12-24T20:59:00+01:00', data: { ical } });
     check('Before 21:00 money still shows', /a day/.test(await before.pane.locator('.glance').innerText()) && !/train/.test(await before.pane.locator('.glance').innerText())); await before.ctx.close();
     const a = await open({ now: '2026-12-24T21:05:00+01:00', width: 320, height: 568, prefs: { size: 3 }, data: { ical } }), { page, pane } = a, text = await pane.locator('.glance').innerText();
-    check('Evening: tomorrow instead of money', /23:30\s*Late call/.test(text) && /Fri 08:30\s*Early train/.test(text) && !/€/.test(text), text);
+    check('Evening: tomorrow instead of money', /Fri 08:30\s*Early train/.test(text) && !/€/.test(text), text);
+    check('Evening: what is still to come today is on the page', /23:30\s*Late call/.test(await pane.locator('.events').innerText()));
     check('Evening: nothing sticks out', !(await sideways(page)).length, await sideways(page));
     await shot(page, 'today-evening');
     await pane.locator('[data-go=tomorrow]').tap(); await page.waitForTimeout(1200);
@@ -475,11 +568,12 @@ async function records() {
   // --- Repeating tasks. The 24th is a Thursday
   groups.push(async () => {
     const prefs = [fake.repeat('a', { text: 'Feed the cat', time: '10:00', dow: [4] }), fake.repeat('b', { text: 'Sweep <b>up</b>', time: '09:00', dow: [4, 5] }), fake.repeat('c', { text: 'Pay the club', dom: 31 }), fake.repeat('d', { text: 'Empty the bin', dow: [2] })];
-    const a = await open({ data: { prefs: [...prefs] } }), { page, pane } = a, names = () => pane.locator('.task .text').allInnerTexts();
+    const a = await open({ data: { prefs: [...prefs] } }), { page, pane } = a, names = () => pane.locator('.task .text').allInnerTexts(), missed = () => page.evaluate(() => planned().filter(t => t.day < dayKey(today())).map(t => t.text).join());
     const hold = async (text, item) => { const n = pane.locator('.task', { hasText: text }); await n.evaluate(x => x.scrollIntoView({ block: 'center' })); await page.waitForTimeout(100); const b = await n.boundingBox(); await page.mouse.move(b.x + 80, b.y + 20); await page.mouse.down(); await page.waitForTimeout(600); await page.mouse.up(); await page.locator('.menu-list button', { hasText: item }).tap(); await page.waitForTimeout(300); };
-    check('Repeating tasks come first, by time', (await names()).slice(0, 3).join('|') === 'Sweep <b>up</b>|Feed the cat|Call the plumber', await names());
-    check('Their time shows', await pane.locator('.task time').allInnerTexts().then(l => l.join()) === '09:00,10:00');
-    check('A missed one is in Catch up, once', await pane.locator('.left-task', { hasText: 'Empty the bin' }).count() === 1 && !/Feed|Sweep/.test(await pane.locator('.left').innerText()), await pane.locator('.left').innerText());
+    await page.evaluate(() => { wholeDay = dayKey(today()); renderToday(); });
+    check('Repeating tasks are in the day, by time', (await names()).slice(0, 3).join('|') === 'Sweep <b>up</b>|Feed the cat|Call the plumber', await names());
+    check('Their time shows', await pane.locator('.task > b').allInnerTexts().then(l => l.slice(0, 2).join()) === '09:00,10:00');
+    check('A missed one waits in Planned, once', await missed() === 'Empty the bin,Book train tickets', await missed());
     await shot(page, 'today-repeat');
     await pane.locator('.task', { hasText: 'Feed the cat' }).tap(); await page.waitForTimeout(400);
     check('Ticking saves that day only', wrote(a, 'tasks', w => w.body.id === 'rp-a-2026-12-24' && w.body.done && w.body.day === fake.day(0)) && !wrote(a, 'prefs', () => true));
@@ -509,12 +603,13 @@ async function records() {
     await page.locator('#sheet .seg button', { hasText: 'Never' }).tap(); await page.locator('#sheet-close').tap(); await page.waitForTimeout(500);
     await page.evaluate(() => pull()); await page.waitForTimeout(400);
     check('Never: this one stays, no more come', await page.evaluate(() => tasksOf('2026-12-25').filter(t => t.text === 'Call the plumber').length === 1 && !tasksOf('2027-01-25').length), a.d.prefs);
+    check('and keeps its time, now with an event', await page.evaluate(() => timeOf(tasksOf('2026-12-25').find(t => t.text === 'Call the plumber'))) === '18:30' && a.writes.filter(w => w.table === 'google').at(-1)?.body.event?.time === '18:30', a.writes.filter(w => w.table === 'google').map(w => w.body));
     check('No errors with repeating tasks', !a.errors.length, a.errors);
     await a.ctx.close();
 
     const s = await open({ width: 320, height: 568, prefs: { size: 3 }, scheme: 'dark', data: { prefs } });
     check('Repeating tasks fit a small screen with big text', !(await sideways(s.page)).length, await sideways(s.page));
-    await s.pane.locator('.tasks').evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'repeat-small');
+    await s.pane.locator('.events').evaluate(n => n.scrollIntoView({ block: 'center' })); await shot(s.page, 'repeat-small');
     await s.page.evaluate(() => openRepeat(findTask('rp-b-2026-12-24'))); await s.page.waitForTimeout(600);
     check('Its sheet fits too', await s.page.evaluate(() => [...document.querySelectorAll('#sheet *')].every(n => n.getBoundingClientRect().right <= innerWidth + 1))); await shot(s.page, 'repeat-sheet-small');
     await s.ctx.close();

@@ -15,7 +15,7 @@ function repeatsFor(k) {
     .map(r => ({ id: repeatId(r, k), day: k, text: r.text, done: false, done_at: null, position: -1 }));
 }
 const findTask = id => S.tasks.find(t => t.id === id) || (id.startsWith('rp-') && repeatsFor(id.slice(-10)).find(t => t.id === id));
-const timeOf = t => (ruleOf(t) || {}).time || '';
+const timeOf = t => (ruleOf(t) || {}).time || S.times[t.id] || '';
 
 // Missed in the last week: once each, and not when it is due again today.
 function missedRepeats() {
@@ -35,13 +35,13 @@ const bare = ({ id, ...v }) => v;
 function openRepeat(task) {
   const t = { ...task }, d = fromKey(t.day), was = ruleOf(t), id = t.id.startsWith('rp-') ? t.id.slice(3, -11) : newId();
   const now = () => S.repeats.find(r => r.id === id);
-  let last = was ? bare(was) : { text: t.text, time: '' };
+  let last = was ? bare(was) : { text: t.text, time: timeOf(t) };
   const set = patch => {
     haptic();
     const ops = [], own = `rp-${id}-${t.day}`;
     if (t.id !== own) { // a normal or moved task: from now on it is this day's one
       if (t.id.startsWith('rp-')) last = { ...last, skip: [...(last.skip || []), originOf(t)] };
-      ops.push({ t: 'task', row: taskRow(t, { deleted: true }) });
+      ops.push(...taskOps(t, { deleted: true })); // its event goes too
       Object.assign(t, { id: own, position: -1 });
       ops.push({ t: 'task', row: taskRow(t) });
     }
@@ -52,7 +52,9 @@ function openRepeat(task) {
   const never = () => {
     if (!now()) return;
     haptic();
-    commit({ t: 'repeat', id, v: null }, { t: 'task', row: taskRow(findTask(t.id) || t) }); // this one stays, as a normal task
+    const one = findTask(t.id) || t, time = timeOf(one);
+    commit({ t: 'repeat', id, v: null });
+    commit(...taskOps(one, {}, time)); // this one stays, as a normal task
     sheetRefresh();
   };
   openSheet('Repeat', () => {

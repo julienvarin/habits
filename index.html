@@ -91,7 +91,7 @@
       function start() {
         document.getElementById('gate').style.display = 'none';
         document.getElementById('app').style.display = '';
-        load(['core.js', 'habits.js', 'extras.js', 'player.js', 'repeat.js', 'today.js', 'lists.js', 'money-engine.js', 'money.js', 'app.js']);
+        load(['core.js', 'habits.js', 'extras.js', 'player.js', 'repeat.js', 'plan.js', 'today.js', 'lists.js', 'money-engine.js', 'money.js', 'app.js']);
         if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function() {});
       }
 

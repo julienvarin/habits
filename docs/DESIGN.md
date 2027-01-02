@@ -14,7 +14,7 @@ It is not a stats dashboard, a spreadsheet or a game: no walls of charts, badges
 ## The pieces
 | | |
 |---|---|
-| Colour | Black and white. Green to lime is *done*, or *chosen* (an item sent to Today). Green, orange and blue only as chart colours in Money. |
+| Colour | Black and white. Green to lime is *done*, or *chosen*. Green, orange and blue only as chart colours in Money. |
 | Background | Warm off-white, or near-black. Never pure white or pure black behind cards. |
 | Shape | Pills and circles for buttons, big round corners for cards. No sharp corners, few lines. |
 | Depth | One faint shadow. Only the tab bar, menus and the player float higher. |

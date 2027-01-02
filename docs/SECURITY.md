@@ -14,6 +14,7 @@ One person uses this. The code and the website are public; the data is not.
 - A secret goes in a Supabase function's secrets, and the function checks `isOwner` before answering.
 - The Discogs token can change the collection. The browser only sends which field and what value; `morning` does the writing.
 - `esc()` on every value put into an HTML string; otherwise use `el()`.
+- The Google key belongs to a robot account that can only reach the one calendar shared with it. `morning` checks every event the browser sends before passing it on.
 - YouTube runs only inside its own frame. Never load its script on the page: it could read the sign-in.
 - `reminder` accepts unsigned calls on purpose: it can send at most one fixed reminder a day.
 

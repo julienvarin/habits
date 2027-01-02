@@ -30,6 +30,7 @@ const ICON = {
   right: svg('<path d="M9 5l7 7-7 7"/>'),
   sun: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2.500v2M12 19.500v2M2.5 12h2M19.5 12h2M5.3 5.300l1.400 1.400M17.3 17.300l1.400 1.400M5.3 18.700l1.400-1.400M17.3 6.700l1.400-1.400"/>'),
   pencil: svg('<path d="M16.5 3.500l4 4L8 20H4v-4z"/>'),
+  cal: svg('<rect x="4" y="5.500" width="16" height="15" rx="4"/><path d="M4 10.500h16M8.500 3v4M15.500 3v4"/>'),
   next: svg('<path d="M4 12h15M13 6l6 6-6 6"/>'),
   trash: svg('<path d="M4 7h16M9 7V4.500h6V7M6.5 7l1 13h9l1-13"/>'),
   repeat: svg('<path d="M4 11V9.5a3 3 0 0 1 3-3h12M16 3.5l3 3-3 3M20 13v1.500a3 3 0 0 1-3 3H5M8 20.500l-3-3 3-3"/>'),
@@ -52,7 +53,7 @@ const fmt = (d, o) => d.toLocaleDateString('en-GB', o);
  * Every change is applied to `S` at once, cached on the device, and queued.
  * The queue is sent in order; it survives restarts and being offline. */
 const CACHE = 'home.cache.v1', QUEUE = 'home.queue.v1', MONEY = 'home.money.v1';
-const S = { habits: [], entries: new Set(), todos: [], tasks: [], repeats: [], ready: false };
+const S = { habits: [], entries: new Set(), todos: [], tasks: [], repeats: [], times: {}, ready: false };
 let queue = store.get(QUEUE, []);
 let sending = false, sent = 0;
 
@@ -73,15 +74,16 @@ function applyOp(op) {
       S.repeats = S.repeats.filter(r => r.id !== op.id);
       if (op.v) S.repeats.push({ ...op.v, id: op.id });
       break;
+    case 'time': if (op.v) S.times[op.id] = op.v; else delete S.times[op.id]; break;
     case 'habit':
       upsertInto(S.habits, op.row);
       S.habits = S.habits.filter(h => !h.archived).sort((a, b) => a.sort_order - b.sort_order);
       break;
   }
 }
-function saveCache() { store.set(CACHE, { habits: S.habits, entries: [...S.entries], todos: S.todos, tasks: S.tasks, repeats: S.repeats }); }
+function saveCache() { store.set(CACHE, { habits: S.habits, entries: [...S.entries], todos: S.todos, tasks: S.tasks, repeats: S.repeats, times: S.times }); }
 function setState(d) {
-  S.habits = d.habits; S.entries = new Set(d.entries); S.todos = d.todos; S.tasks = d.tasks; S.repeats = d.repeats || []; S.ready = true;
+  S.habits = d.habits; S.entries = new Set(d.entries); S.todos = d.todos; S.tasks = d.tasks; S.repeats = d.repeats || []; S.times = d.times || {}; S.ready = true;
   queue.forEach(applyOp);
 }
 const opKey = op => [op.t.replace('Del', ''), op.h, op.d, op.id || (op.row && op.row.id), op.k].join('|');
@@ -103,18 +105,22 @@ function commit(...ops) {
 async function flush() {
   if (sending || !queue.length || !auth.isSignedIn()) return;
   sending = true;
+  const away = new Set(); // Discogs or Google not answering must not hold up the rest
   try {
     while (queue.length) {
       const op = queue[0];
       try { await db.send(op); } catch (e) {
         // Rejected for good: drop it, so it can't block the rest. Anything else waits for a retry.
         if (!(e.status >= 400 && e.status < 500) || [401, 408, 429].includes(e.status)) {
-          // Discogs being away must not hold up the rest: its changes go to the back.
-          if (op.t === 'tag' && queue.some(q => q.t !== 'tag')) { queue.push(queue.shift()); store.set(QUEUE, queue); continue; }
-          break;
+          if (!['tag', 'event'].includes(op.t)) break;
+          away.add(op.t);
+          const next = queue.findIndex(q => !away.has(q.t));
+          if (next < 0) break;
+          queue.unshift(...queue.splice(next, 1)); store.set(QUEUE, queue);
+          continue;
         }
         console.error('Rejected', op, e);
-        toast("One change couldn't be saved");
+        toast(op.t === 'event' ? "Couldn't reach your calendar" : "One change couldn't be saved");
       }
       queue.shift(); sent++;
       store.set(QUEUE, queue);
